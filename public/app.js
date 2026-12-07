@@ -10,6 +10,14 @@
   const LS_PIN = "darija_pin";
   const LS_HISTORY = "darija_history_v1";
   const LS_GAME = "darija_game_stats_v1";
+  const LS_THEME = "darija_theme_v1";
+
+  let mediaRecorder = null;
+  let recordedChunks = [];
+  let isRecordingDarija = false;
+  let recordTimer = null;
+  let recordSeconds = 0;
+  let activeStream = null;
 
   let phrasesData = { categories: [], phrases: [] };
   let activeCat = "all";
@@ -390,6 +398,181 @@
     });
   }
 
+  // --- Theme Switcher (3 Minimalist Modern Themes) ---
+  const THEME_META_COLORS = {
+    mogador: "#fafaf9",
+    sand: "#f6f1e9",
+    dark: "#0b0f14"
+  };
+
+  function applyTheme(theme) {
+    const valid = THEME_META_COLORS[theme] ? theme : "mogador";
+    document.documentElement.setAttribute("data-theme", valid);
+    localStorage.setItem(LS_THEME, valid);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", THEME_META_COLORS[valid]);
+    document.querySelectorAll(".theme-opt").forEach((b) => {
+      b.classList.toggle("active", b.dataset.themeChoice === valid);
+    });
+  }
+
+  // --- Darija -> French Dual-Mic Listener (MediaRecorder -> /api/listen) ---
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = String(reader.result || "");
+        resolve(res.includes(",") ? res.split(",")[1] : res);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function detectAudioFormat(mimeType) {
+    const m = (mimeType || "").toLowerCase();
+    if (m.includes("mp4") || m.includes("m4a") || m.includes("aac")) return "mp4";
+    if (m.includes("webm")) return "webm";
+    if (m.includes("ogg")) return "ogg";
+    if (m.includes("wav")) return "wav";
+    return "mp4";
+  }
+
+  function pickRecorderMime() {
+    if (typeof MediaRecorder === "undefined") return "";
+    const candidates = [
+      "audio/mp4",
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/ogg;codecs=opus"
+    ];
+    for (const c of candidates) {
+      if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c)) return c;
+    }
+    return "";
+  }
+
+  function setListenUi(state, subText = "") {
+    const btn = $("listenDarijaBtn");
+    const icon = $("listenIcon");
+    const label = $("listenLabel");
+    const sub = $("listenSub");
+    if (state === "recording") {
+      btn.classList.add("listening");
+      btn.disabled = false;
+      icon.textContent = "⏹️";
+      label.textContent = "Arrêter";
+      sub.textContent = subText || "Enregistrement…";
+    } else if (state === "processing") {
+      btn.classList.remove("listening");
+      btn.disabled = true;
+      icon.textContent = "⏳";
+      label.textContent = "Traduction…";
+      sub.textContent = subText || "Darija → Français";
+    } else {
+      btn.classList.remove("listening");
+      btn.disabled = false;
+      icon.textContent = "👂";
+      label.textContent = "Écouter Darija";
+      sub.textContent = "Darija → Français";
+    }
+  }
+
+  function stopDarijaRecording() {
+    if (recordTimer) {
+      clearInterval(recordTimer);
+      recordTimer = null;
+    }
+    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+      mediaRecorder.stop();
+    }
+    isRecordingDarija = false;
+  }
+
+  async function toggleDarijaListener() {
+    showError("");
+    if (isRecordingDarija) {
+      stopDarijaRecording();
+      return;
+    }
+    if (!navigator.onLine) {
+      showError("Connexion requise pour traduire un local en direct.");
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+      showError("L'enregistrement audio n'est pas supporté sur ce navigateur.");
+      return;
+    }
+
+    try {
+      activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = pickRecorderMime();
+      const opts = { audioBitsPerSecond: 24000 };
+      if (mime) opts.mimeType = mime;
+
+      recordedChunks = [];
+      mediaRecorder = new MediaRecorder(activeStream, opts);
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+      };
+      mediaRecorder.onstop = async () => {
+        if (activeStream) {
+          activeStream.getTracks().forEach((t) => t.stop());
+          activeStream = null;
+        }
+        const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || mime || "audio/mp4" });
+        if (blob.size < 400) {
+          setListenUi("idle");
+          showError("Audio trop court — appuie, laisse la personne parler, puis appuie sur Arrêter.");
+          return;
+        }
+        const kb = Math.max(1, Math.round(blob.size / 1024));
+        setListenUi("processing", `Envoi (${kb} Ko)…`);
+        try {
+          const b64 = await blobToBase64(blob);
+          const resp = await fetch("./api/listen", {
+            method: "POST",
+            headers: apiHeaders(),
+            body: JSON.stringify({
+              audio_base64: b64,
+              format: detectAudioFormat(blob.type)
+            })
+          });
+          if (resp.status === 401) {
+            openSettings();
+            throw new Error("Code PIN requis ou incorrect (clique ⚙️).");
+          }
+          const data = await resp.json();
+          if (!resp.ok) throw new Error(data.error || "Erreur d'écoute Darija.");
+
+          $("listenMetaTag").textContent = `🇲🇦 → 🇫🇷 Compris (${kb} Ko)`;
+          $("listenFrench").textContent = data.french || "—";
+          $("listenDarijaLatin").textContent = data.darija_latin ? `Entendu : ${data.darija_latin}` : "";
+          $("listenDarijaArabic").textContent = data.darija_arabic || "";
+          $("listenNote").textContent = data.note_fr || "";
+          $("listenResultCard").classList.remove("hidden");
+        } catch (err) {
+          showError(err.message || "Erreur réseau.");
+        } finally {
+          setListenUi("idle");
+        }
+      };
+
+      mediaRecorder.start();
+      isRecordingDarija = true;
+      recordSeconds = 0;
+      setListenUi("recording", "0s / 12s · Parlez…");
+      recordTimer = setInterval(() => {
+        recordSeconds += 1;
+        setListenUi("recording", `${recordSeconds}s / 12s · Appuie pour traduire`);
+        if (recordSeconds >= 12) stopDarijaRecording();
+      }, 1000);
+    } catch (err) {
+      setListenUi("idle");
+      showError("Micro refusé ou indisponible. Autorise le micro dans Safari.");
+    }
+  }
+
   // --- Phrasebook ---
   function renderCategoryPills() {
     const wrap = $("catPills");
@@ -429,7 +612,7 @@
       return;
     }
 
-    items.forEach((p) => {
+    function createPhraseCard(p) {
       const card = document.createElement("div");
       card.className = "phrase-card";
       card.innerHTML = `
@@ -438,8 +621,8 @@
         <div class="phrase-ar" dir="rtl" lang="ar"></div>
         <div class="phrase-note"></div>
         <div class="phrase-btns">
-          <button type="button" class="btn btn-ghost btn-slow">🐢 Moi (0.75×)</button>
-          <button type="button" class="btn btn-play btn-norm">🔊 Eux (1×)</button>
+          <button type="button" class="btn btn-ghost btn-slow">0.75× Moi</button>
+          <button type="button" class="btn btn-play btn-norm">▶ 1× Eux</button>
           <button type="button" class="btn btn-ghost btn-big" style="flex:0 0 auto;">📱</button>
         </div>
       `;
@@ -455,7 +638,22 @@
         playDarijaAudio({ phraseId: p.id, arabicText: p.darija_arabic, rate: 1.0 }).catch(() => {})
       );
       card.querySelector(".btn-big").addEventListener("click", () => openShowModal(p));
-      list.appendChild(card);
+      return card;
+    }
+
+    // Group by context/category with clear section headers
+    const catsToRender = activeCat === "all"
+      ? phrasesData.categories
+      : phrasesData.categories.filter((c) => c.id === activeCat);
+
+    catsToRender.forEach((cat) => {
+      const group = items.filter((p) => p.cat === cat.id);
+      if (!group.length) return;
+      const head = document.createElement("div");
+      head.className = "cat-section-head";
+      head.innerHTML = `<span>${cat.emoji} ${cat.label}</span><span class="cat-count">${group.length}</span>`;
+      list.appendChild(head);
+      group.forEach((p) => list.appendChild(createPhraseCard(p)));
     });
   }
 
@@ -718,7 +916,7 @@
     }
     try {
       if ("caches" in window) {
-        const cache = await caches.open("darija-essaouira-v1");
+        const cache = await caches.open("darija-essaouira-v2");
         const keys = await cache.keys();
         const mp3Count = keys.filter((k) => k.url.endsWith(".mp3")).length;
         if (keys.length >= 5) {
@@ -751,8 +949,16 @@
   async function init() {
     initTabs();
     initVoiceInput();
+    applyTheme(localStorage.getItem(LS_THEME) || "mogador");
     renderHistory();
     renderGameStats();
+
+    // Dual-mic Darija listener & theme picker
+    $("listenDarijaBtn").addEventListener("click", toggleDarijaListener);
+    $("closeListenBtn").addEventListener("click", () => $("listenResultCard").classList.add("hidden"));
+    document.querySelectorAll(".theme-opt").forEach((btn) => {
+      btn.addEventListener("click", () => applyTheme(btn.dataset.themeChoice));
+    });
 
     // Translator controls
     $("modeMeBtn").addEventListener("click", () => setMode("me"));

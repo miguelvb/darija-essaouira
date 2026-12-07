@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" data-theme="mogador">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Darija">
-  <meta name="theme-color" content="#124872">
+  <meta name="theme-color" content="#fafaf9">
   <title>Wakha Essaouira — Darija</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
@@ -16,52 +16,81 @@
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <span class="brand-title">Wakha Essaouira</span>
-      <span id="offlineBadge" class="offline-badge" title="Statut hors-ligne">⏳ Cache...</span>
+      <span class="brand-title">Wakha</span>
+      <span class="brand-city">Essaouira</span>
     </div>
-    <button id="settingsBtn" class="icon-btn" aria-label="Paramètres" title="PIN & Cache">⚙️</button>
+    <div class="topbar-right">
+      <span id="offlineBadge" class="offline-badge" title="Statut hors-ligne">Cache…</span>
+      <button id="settingsBtn" class="icon-btn" aria-label="Paramètres" title="Thème, PIN & Cache">⚙️</button>
+    </div>
   </header>
 
   <main id="appMain" class="app-main">
-    <!-- TAB 1: WAKHA-STYLE LIVE TRANSLATOR -->
+    <!-- TAB 1: WAKHA-STYLE DUAL-MIC LIVE TRANSLATOR -->
     <section id="view-translate" class="view active" aria-label="Traducteur">
-      <div class="mode-switch" role="tablist" aria-label="Mode d'affichage">
-        <button id="modeMeBtn" class="mode-pill active" data-mode="me" role="tab" aria-selected="true">
-          🗣️ Pour moi <span class="mode-sub">0.75× · Phonétique</span>
+
+      <!-- Wakha Dual Mic Panel -->
+      <div class="dual-mic-grid">
+        <button id="micBtn" class="mic-card mic-fr" type="button">
+          <span class="mic-icon">🎙️</span>
+          <span class="mic-title" id="micLabel">Parler FR</span>
+          <span class="mic-sub">Français → Darija</span>
         </button>
-        <button id="modeLocalBtn" class="mode-pill" data-mode="local" role="tab" aria-selected="false">
-          🔊 Pour eux <span class="mode-sub">1× · Grand format</span>
+
+        <button id="listenDarijaBtn" class="mic-card mic-ma" type="button">
+          <span class="mic-icon" id="listenIcon">👂</span>
+          <span class="mic-title" id="listenLabel">Écouter Darija</span>
+          <span class="mic-sub" id="listenSub">Darija → Français</span>
         </button>
       </div>
 
+      <!-- Mode Switch (Moi vs Local) -->
+      <div class="mode-switch" role="tablist" aria-label="Mode de restitution">
+        <button id="modeMeBtn" class="mode-pill active" data-mode="me" role="tab" aria-selected="true">
+          Pour moi <span class="mode-sub">0.75× · Phonétique</span>
+        </button>
+        <button id="modeLocalBtn" class="mode-pill" data-mode="local" role="tab" aria-selected="false">
+          Pour eux <span class="mode-sub">1× · Grand format</span>
+        </button>
+      </div>
+
+      <!-- Compact Text Input (also works with iPhone offline keyboard dictation) -->
       <div class="composer-card">
         <textarea
           id="frenchInput"
           rows="2"
           maxlength="400"
-          placeholder="Dis ou écris en français... (ex: Où puis-je acheter du bon poisson ?)"
+          placeholder="Ou écris en français… (micro clavier iPhone = 0 Ko)"
           aria-label="Phrase en français"
         ></textarea>
         <div class="composer-actions">
-          <button id="micBtn" class="btn btn-mic" type="button" title="Dicter en français">
-            🎙️ <span id="micLabel">Parler</span>
-          </button>
-          <button id="clearInputBtn" class="btn btn-ghost" type="button" title="Effacer">✕</button>
+          <button id="clearInputBtn" class="btn btn-ghost" type="button" title="Effacer">Effacer</button>
           <button id="translateBtn" class="btn btn-primary" type="button">
             Traduire →
           </button>
         </div>
-        <p class="ios-hint">Astuce iPhone : le micro du clavier fonctionne 100% hors-ligne (0 Ko).</p>
       </div>
 
       <div id="translateError" class="alert-error hidden" role="alert"></div>
 
-      <!-- Result Card -->
+      <!-- Darija -> French Listen Result Card -->
+      <div id="listenResultCard" class="result-card listen-card hidden">
+        <div class="result-meta">
+          <span id="listenMetaTag" class="cache-tag">🇲🇦 → 🇫🇷 Traduction reçue</span>
+          <button id="closeListenBtn" class="mini-btn" type="button" title="Fermer">✕</button>
+        </div>
+        <div id="listenFrench" class="listen-french"></div>
+        <div id="listenDarijaLatin" class="res-latin"></div>
+        <div id="listenDarijaArabic" class="res-arabic listen-ar" dir="rtl" lang="ar"></div>
+        <div id="listenNote" class="res-note"></div>
+      </div>
+
+      <!-- French -> Darija Result Card -->
       <div id="resultCard" class="result-card hidden">
         <div class="result-meta">
           <span id="resultCacheTag" class="cache-tag">En ligne</span>
           <div class="result-tools">
-            <button id="flipBtn" class="mini-btn" type="button" title="Retourner l'écran pour le montrer">🔄 180°</button>
+            <button id="flipBtn" class="mini-btn" type="button" title="Retourner l'écran">180°</button>
             <button id="speedBtn" class="mini-btn" type="button" title="Vitesse audio">0.75×</button>
           </div>
         </div>
@@ -77,7 +106,7 @@
 
         <div class="play-bar">
           <button id="playResultBtn" class="btn btn-play" type="button">
-            ▶️ <span id="playBtnText">Écouter en Darija</span>
+            ▶ <span id="playBtnText">Écouter en Darija</span>
           </button>
         </div>
       </div>
@@ -85,7 +114,7 @@
       <!-- Recent Local History (0 KB replay) -->
       <div id="historySection" class="history-section hidden">
         <div class="section-head">
-          <h2>Récents (0 Ko en cache)</h2>
+          <h2>Récents · 0 Ko</h2>
           <button id="clearHistoryBtn" class="text-btn" type="button">Vider</button>
         </div>
         <div id="historyList" class="history-list"></div>
@@ -95,7 +124,7 @@
     <!-- TAB 2: OFFLINE ESSAOUIRA PHRASEBOOK -->
     <section id="view-phrases" class="view" aria-label="Phrases sur place">
       <div class="search-wrap">
-        <input id="phraseSearch" type="search" placeholder="Chercher : poisson, taxi, prix, merci..." aria-label="Rechercher une phrase">
+        <input id="phraseSearch" type="search" placeholder="Chercher : poisson, taxi, prix, merci…" aria-label="Rechercher une phrase">
       </div>
       <div id="catPills" class="cat-pills" role="tablist"></div>
       <div id="phraseList" class="phrase-list"></div>
@@ -104,18 +133,18 @@
     <!-- TAB 3: OFFLINE DUOLINGO-STYLE GAME -->
     <section id="view-game" class="view" aria-label="Jeu Darija">
       <div class="game-stats">
-        <div class="stat-box"><span class="stat-val" id="statStreak">0</span><span class="stat-lbl">🔥 Série</span></div>
-        <div class="stat-box"><span class="stat-val" id="statXp">0</span><span class="stat-lbl">⭐ XP</span></div>
-        <div class="stat-box"><span class="stat-val" id="statMastered">0</span><span class="stat-lbl">✅ Appris</span></div>
+        <div class="stat-box"><span class="stat-val" id="statStreak">0</span><span class="stat-lbl">Série</span></div>
+        <div class="stat-box"><span class="stat-val" id="statXp">0</span><span class="stat-lbl">XP</span></div>
+        <div class="stat-box"><span class="stat-val" id="statMastered">0</span><span class="stat-lbl">Appris</span></div>
       </div>
 
       <div id="gameHome" class="game-card">
         <h2>Préparation Essaouira</h2>
-        <p class="muted">Sessions rapides de 5 questions (100% hors-ligne dans l'avion ou au café).</p>
-        <label class="select-label" for="gameCatSelect">Thème :</label>
+        <p class="muted">Sessions rapides de 5 questions — 100% hors-ligne dans l'avion ou au café.</p>
+        <label class="select-label" for="gameCatSelect">Thème</label>
         <select id="gameCatSelect" class="game-select"></select>
         <button id="startGameBtn" class="btn btn-primary btn-block" type="button">
-          🚀 Lancer 5 questions
+          Lancer 5 questions →
         </button>
       </div>
 
@@ -128,10 +157,8 @@
         <div id="gamePrompt" class="game-prompt"></div>
         <button id="gameAudioBtn" class="btn btn-audio-quiz hidden" type="button">🔊 Écouter la phrase</button>
 
-        <!-- Multiple choice options -->
         <div id="gameOptions" class="game-options"></div>
 
-        <!-- Word-tile builder -->
         <div id="gameBuilder" class="game-builder hidden">
           <div id="builderAnswer" class="builder-answer" aria-label="Ta réponse"></div>
           <div id="builderBank" class="builder-bank"></div>
@@ -145,7 +172,7 @@
       <div id="gameSummary" class="game-card hidden">
         <h2 id="summaryTitle">Bravo !</h2>
         <p id="summaryText" class="muted"></p>
-        <button id="playAgainBtn" class="btn btn-primary btn-block" type="button">🔁 Rejouer 5 questions</button>
+        <button id="playAgainBtn" class="btn btn-primary btn-block" type="button">Rejouer 5 questions</button>
         <button id="backGameHomeBtn" class="btn btn-ghost btn-block" type="button">Changer de thème</button>
       </div>
     </section>
@@ -167,13 +194,13 @@
     </button>
   </nav>
 
-  <!-- Full-screen Local Show Modal (for phrasebook cards) -->
+  <!-- Full-screen Local Show Modal -->
   <div id="showModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div id="showModalCard" class="modal-sheet">
       <div class="modal-top">
         <span id="modalCat" class="cache-tag"></span>
         <div class="result-tools">
-          <button id="modalFlipBtn" class="mini-btn" type="button">🔄 180°</button>
+          <button id="modalFlipBtn" class="mini-btn" type="button">180°</button>
           <button id="modalCloseBtn" class="mini-btn" type="button">✕</button>
         </div>
       </div>
@@ -182,28 +209,45 @@
       <div id="modalFrench" class="modal-french"></div>
       <div id="modalNote" class="res-note"></div>
       <div class="modal-play-row">
-        <button id="modalPlaySlowBtn" class="btn btn-ghost" type="button">🐢 0.75×</button>
-        <button id="modalPlayNormalBtn" class="btn btn-play" type="button">🔊 Écouter (1×)</button>
+        <button id="modalPlaySlowBtn" class="btn btn-ghost" type="button">0.75×</button>
+        <button id="modalPlayNormalBtn" class="btn btn-play" type="button">▶ Écouter (1×)</button>
       </div>
     </div>
   </div>
 
-  <!-- Settings / PIN Modal -->
+  <!-- Settings, Themes & PIN Modal -->
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-sheet">
       <div class="modal-top">
-        <strong>Paramètres & Hors-ligne</strong>
+        <strong>Paramètres & Style</strong>
         <button id="settingsCloseBtn" class="mini-btn" type="button">✕</button>
       </div>
       <div class="settings-body">
-        <label class="select-label" for="pinInput">Code PIN personnel (protège tes clés API) :</label>
+        <label class="select-label">Apparence (minimaliste)</label>
+        <div class="theme-grid" id="themePicker">
+          <button type="button" class="theme-opt" data-theme-choice="mogador">
+            <span class="swatch sw-mogador"></span>
+            <span>Mogador</span>
+          </button>
+          <button type="button" class="theme-opt" data-theme-choice="sand">
+            <span class="swatch sw-sand"></span>
+            <span>Medina Sand</span>
+          </button>
+          <button type="button" class="theme-opt" data-theme-choice="dark">
+            <span class="swatch sw-dark"></span>
+            <span>Night Skala</span>
+          </button>
+        </div>
+
+        <label class="select-label" for="pinInput" style="margin-top:14px;">Code PIN personnel</label>
         <div class="pin-row">
           <input id="pinInput" type="password" inputmode="numeric" maxlength="12" placeholder="Ex: 1234">
           <button id="savePinBtn" class="btn btn-primary" type="button">Enregistrer</button>
         </div>
-        <div id="serverStatusBox" class="status-box">Vérification du serveur...</div>
+
+        <div id="serverStatusBox" class="status-box">Vérification du serveur…</div>
         <button id="precacheBtn" class="btn btn-ghost btn-block" type="button">
-          📥 Vérifier / Recharger le cache hors-ligne
+          Recharger le cache hors-ligne
         </button>
       </div>
     </div>

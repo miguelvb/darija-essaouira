@@ -132,6 +132,76 @@ def call_openrouter(french_text: str) -> dict:
     }
 
 
+LISTEN_SYSTEM_PROMPT = """Tu es un interprète expert en Darija marocain (y compris mêlé de français, comme parlé à Essaouira).
+Écoute attentivement l'enregistrement audio d'un Marocain qui parle en Darija (ou franco-darija).
+Réponds UNIQUEMENT avec un objet JSON valide (sans markdown, sans texte autour) contenant exactement ces 4 clés :
+{
+  "french": "Traduction française claire, naturelle et fidèle de ce qui vient d'être dit",
+  "darija_latin": "Transcription en Darija latin/arabizi de ce que tu as entendu",
+  "darija_arabic": "Transcription courte en écriture arabe",
+  "note_fr": "Courte précision utile sur le prix/contexte/politesse (max 14 mots, ou chaîne vide)"
+}
+Si l'audio est silencieux ou incompréhensible, mets "french": "Je n'ai pas bien entendu, peux-tu répéter ?" et laisse les autres champs vides.
+"""
+
+
+def call_openrouter_listen(audio_b64: str, audio_format: str) -> dict:
+    api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not api_key or api_key.startswith("sk-or-v1-your-"):
+        raise RuntimeError("OPENROUTER_API_KEY is not configured on the server.")
+
+    model = os.environ.get("OPENROUTER_MODEL", "google/gemini-3.8-flash").strip()
+    fmt = audio_format.lower().strip()
+    if fmt not in ("mp3", "wav", "m4a", "mp4", "webm", "ogg", "aac", "flac"):
+        fmt = "mp4"
+
+    payload = {
+        "model": model,
+        "temperature": 0.1,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": LISTEN_SYSTEM_PROMPT},
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": audio_b64, "format": fmt},
+                    },
+                ],
+            }
+        ],
+    }
+
+    req = urllib.request.Request(
+        "https://openrouter.ai/api/v1/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://arkinos.net",
+            "X-Title": "Darija Essaouira",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:300]
+        raise RuntimeError(f"OpenRouter HTTP {exc.code}: {detail}") from exc
+
+    content = data["choices"][0]["message"]["content"]
+    parsed = extract_json_object(content)
+    return {
+        "french": str(parsed.get("french", "")).strip(),
+        "darija_latin": str(parsed.get("darija_latin", "")).strip(),
+        "darija_arabic": str(parsed.get("darija_arabic", "")).strip(),
+        "note_fr": str(parsed.get("note_fr", "")).strip(),
+    }
+
+
 def call_elevenlabs(darija_arabic: str) -> bytes:
     api_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
     if not api_key or api_key.startswith("sk_your-"):
@@ -206,9 +276,9 @@ class DarijaHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _read_json_body(self) -> dict:
+    def _read_json_body(self, max_bytes: int = 32_768) -> dict:
         length = int(self.headers.get("Content-Length", "0") or "0")
-        if length <= 0 or length > 32_768:
+        if length <= 0 or length > max_bytes:
             raise ValueError("Invalid or oversized request body.")
         raw = self.rfile.read(length)
         return json.loads(raw.decode("utf-8"))
@@ -284,12 +354,11 @@ class DarijaHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
-        if not (
-            path == "/api/translate"
-            or path.endswith("/api/translate")
-            or path == "/api/tts"
-            or path.endswith("/api/tts")
-        ):
+        is_translate = path == "/api/translate" or path.endswith("/api/translate")
+        is_tts = path == "/api/tts" or path.endswith("/api/tts")
+        is_listen = path == "/api/listen" or path.endswith("/api/listen")
+
+        if not (is_translate or is_tts or is_listen):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown API endpoint"})
             return
 
@@ -301,9 +370,25 @@ class DarijaHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            body = self._read_json_body()
+            body = self._read_json_body(max_bytes=600_000 if is_listen else 32_768)
         except Exception:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
+            return
+
+        if is_listen:
+            audio_b64 = str(body.get("audio_base64", "")).strip()
+            audio_fmt = str(body.get("format", "mp4")).strip()
+            if not audio_b64:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "Audio manquant."}
+                )
+                return
+            try:
+                result = call_openrouter_listen(audio_b64, audio_fmt)
+            except Exception as exc:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.OK, result)
             return
 
         if path.endswith("/api/translate"):

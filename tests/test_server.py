@@ -93,6 +93,15 @@ def main() -> None:
     assert status == 400, f"Expected 400 for empty TTS text, got {status}"
     print("[PASS] POST /api/tts validates empty input (400)")
 
+    # 6b. Listen endpoint PIN & empty validation
+    status, _ = invoke("POST", "/api/listen", {"audio_base64": "AAAA"})
+    assert status == 401, f"Expected 401 without PIN on /api/listen, got {status}"
+    status, _ = invoke(
+        "POST", "/api/listen", {"audio_base64": ""}, headers={"X-App-Pin": "4321"}
+    )
+    assert status == 400, f"Expected 400 for empty audio on /api/listen, got {status}"
+    print("[PASS] POST /api/listen enforces PIN (401) and validates empty audio (400)")
+
     # 7. Path traversal blocked
     status, _ = invoke("GET", "/../server.py")
     assert status in (403, 404), f"Expected 403/404 for traversal, got {status}"
