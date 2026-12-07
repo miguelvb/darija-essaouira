@@ -35,6 +35,12 @@
   let currentModalPhrase = null;
   let audioEl = new Audio();
   let activeObjectUrl = null;
+  let activeAudioTarget = null; // "solo" | "modal" | "convo" | "other"
+  let activeAudioRate = 1.0;
+  let soloLoopEnabled = false;
+  let modalLoopEnabled = false;
+  let loopDelayTimer = null;
+  const LOOP_DELAY_MS = 3500;
 
   // French voice recognition (shared cleanly between Tab 1 and Tab 2)
   let recognition = null;
@@ -136,9 +142,92 @@
     el.classList.remove("hidden");
   }
 
-  function playBlob(blob, rate = 1.0) {
+  function cancelLoopTimer() {
+    if (loopDelayTimer) {
+      clearTimeout(loopDelayTimer);
+      loopDelayTimer = null;
+    }
+  }
+
+  function stopAllAudio() {
+    cancelLoopTimer();
+    audioEl.pause();
+    audioEl.currentTime = 0;
+    activeAudioTarget = null;
+    updateAudioButtonsUi();
+  }
+
+  function updateAudioButtonsUi() {
+    const isPlaying = !audioEl.paused && !audioEl.ended;
+    const isPausedMid = audioEl.paused && audioEl.currentTime > 0 && !audioEl.ended;
+
+    // Solo button
+    const soloText = $("soloPlayText");
+    if (soloText) {
+      if (activeAudioTarget === "solo" && isPlaying) {
+        soloText.textContent = "Pause";
+        $("soloPlayBtn").firstChild.textContent = "⏸ ";
+      } else if (activeAudioTarget === "solo" && loopDelayTimer) {
+        soloText.textContent = "Répète… (3,5s) · Pause";
+        $("soloPlayBtn").firstChild.textContent = "⏸ ";
+      } else if (activeAudioTarget === "solo" && isPausedMid) {
+        soloText.textContent = "Reprendre";
+        $("soloPlayBtn").firstChild.textContent = "▶ ";
+      } else {
+        soloText.textContent = soloMode === "me" ? "Écouter lentement (0.75×)" : "Faire écouter (1×)";
+        $("soloPlayBtn").firstChild.textContent = "▶ ";
+      }
+    }
+
+    // Modal button
+    const modalBtn = $("modalPlayNormalBtn");
+    if (modalBtn) {
+      if (activeAudioTarget === "modal" && isPlaying) {
+        modalBtn.textContent = "⏸ Pause";
+      } else if (activeAudioTarget === "modal" && loopDelayTimer) {
+        modalBtn.textContent = "⏸ Répète… (3,5s)";
+      } else if (activeAudioTarget === "modal" && isPausedMid) {
+        modalBtn.textContent = "▶ Reprendre";
+      } else {
+        modalBtn.textContent = "▶ Écouter (1×)";
+      }
+    }
+
+    $("soloLoopBtn")?.classList.toggle("active", soloLoopEnabled);
+    $("modalLoopBtn")?.classList.toggle("active", modalLoopEnabled);
+  }
+
+  audioEl.addEventListener("play", updateAudioButtonsUi);
+  audioEl.addEventListener("pause", updateAudioButtonsUi);
+  audioEl.addEventListener("ended", () => {
+    const shouldLoop =
+      (activeAudioTarget === "solo" && soloLoopEnabled) ||
+      (activeAudioTarget === "modal" && modalLoopEnabled);
+    if (shouldLoop && audioEl.src) {
+      cancelLoopTimer();
+      loopDelayTimer = setTimeout(() => {
+        loopDelayTimer = null;
+        const stillLooping =
+          (activeAudioTarget === "solo" && soloLoopEnabled) ||
+          (activeAudioTarget === "modal" && modalLoopEnabled);
+        if (!stillLooping) {
+          updateAudioButtonsUi();
+          return;
+        }
+        audioEl.currentTime = 0;
+        audioEl.playbackRate = activeAudioRate;
+        audioEl.play().catch(() => {});
+      }, LOOP_DELAY_MS);
+    }
+    updateAudioButtonsUi();
+  });
+
+  function playBlob(blob, rate = 1.0, target = "other") {
+    cancelLoopTimer();
     if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
     activeObjectUrl = URL.createObjectURL(blob);
+    activeAudioTarget = target;
+    activeAudioRate = rate;
     audioEl.pause();
     audioEl.src = activeObjectUrl;
     audioEl.playbackRate = rate;
@@ -154,14 +243,14 @@
     window.speechSynthesis.speak(u);
   }
 
-  async function playDarijaAudio({ phraseId = null, arabicText = "", rate = 1.0 }) {
+  async function playDarijaAudio({ phraseId = null, arabicText = "", rate = 1.0, target = "other" }) {
     if (phraseId) {
       try {
         const resp = await fetch(`./audio/${phraseId}.mp3`);
         if (resp.ok && (resp.headers.get("content-type") || "").includes("audio")) {
           const blob = await resp.blob();
           if (blob.size > 500) {
-            await playBlob(blob, rate);
+            await playBlob(blob, rate, target);
             return "bundled";
           }
         }
@@ -174,7 +263,7 @@
     if (cacheKey) {
       const cachedBlob = await idbGet(STORE_AUDIO, cacheKey);
       if (cachedBlob) {
-        await playBlob(cachedBlob, rate);
+        await playBlob(cachedBlob, rate, target);
         return "idb";
       }
     }
@@ -195,7 +284,7 @@
       }
       const blob = await resp.blob();
       await idbPut(STORE_AUDIO, cacheKey, blob);
-      await playBlob(blob, rate);
+      await playBlob(blob, rate, target);
       return "live";
     }
 
@@ -247,6 +336,7 @@
   function initTabs() {
     document.querySelectorAll(".tab-item").forEach((btn) => {
       btn.addEventListener("click", () => {
+        stopAllAudio();
         const tab = btn.dataset.tab;
         document.querySelectorAll(".tab-item").forEach((b) => b.classList.toggle("active", b === btn));
         document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
@@ -350,9 +440,23 @@
 
   async function playSoloResult() {
     if (!soloResult) return;
+
+    // If currently playing or waiting in loop gap -> Pause!
+    if (activeAudioTarget === "solo" && (!audioEl.paused || loopDelayTimer)) {
+      cancelLoopTimer();
+      audioEl.pause();
+      updateAudioButtonsUi();
+      return;
+    }
+    // If paused mid-track -> Resume!
+    if (activeAudioTarget === "solo" && audioEl.paused && audioEl.currentTime > 0 && !audioEl.ended) {
+      audioEl.playbackRate = soloRate;
+      audioEl.play().catch(() => {});
+      return;
+    }
+
     const btn = $("soloPlayBtn");
     const label = $("soloPlayText");
-    const prev = label.textContent;
     btn.disabled = true;
     label.textContent = "Audio…";
     showSoloError("");
@@ -360,13 +464,14 @@
       await playDarijaAudio({
         phraseId: soloResult.id || null,
         arabicText: soloResult.darija_arabic || "",
-        rate: soloRate
+        rate: soloRate,
+        target: "solo"
       });
     } catch (err) {
       showSoloError(err.message || "Audio indisponible.");
     } finally {
       btn.disabled = false;
-      label.textContent = prev;
+      updateAudioButtonsUi();
     }
   }
 
@@ -1002,7 +1107,7 @@
     }
     try {
       if ("caches" in window) {
-        const cache = await caches.open("darija-essaouira-v4");
+        const cache = await caches.open("darija-essaouira-v5");
         const keys = await cache.keys();
         const mp3Count = keys.filter((k) => k.url.endsWith(".mp3")).length;
         if (keys.length >= 5) {
@@ -1055,6 +1160,11 @@
       showSoloError("");
     });
     $("soloPlayBtn").addEventListener("click", playSoloResult);
+    $("soloLoopBtn").addEventListener("click", () => {
+      soloLoopEnabled = !soloLoopEnabled;
+      if (!soloLoopEnabled) cancelLoopTimer();
+      updateAudioButtonsUi();
+    });
     $("soloFlipBtn").addEventListener("click", () => $("soloResultCard").classList.toggle("flipped"));
     $("soloSpeedBtn").addEventListener("click", () => {
       soloRate = soloRate === 0.75 ? 1.0 : 0.75;
@@ -1107,20 +1217,40 @@
 
     // Tab 3: Phrasebook & modal
     $("phraseSearch").addEventListener("input", renderPhrases);
-    $("modalCloseBtn").addEventListener("click", () => $("showModal").classList.add("hidden"));
+    $("modalCloseBtn").addEventListener("click", () => {
+      stopAllAudio();
+      $("showModal").classList.add("hidden");
+    });
     $("modalFlipBtn").addEventListener("click", () => $("showModalCard").classList.toggle("flipped"));
     $("showModal").addEventListener("click", (e) => {
-      if (e.target === $("showModal")) $("showModal").classList.add("hidden");
+      if (e.target === $("showModal")) {
+        stopAllAudio();
+        $("showModal").classList.add("hidden");
+      }
     });
     $("modalPlaySlowBtn").addEventListener("click", () => {
       if (currentModalPhrase) {
-        playDarijaAudio({ phraseId: currentModalPhrase.id, arabicText: currentModalPhrase.darija_arabic, rate: 0.75 }).catch(() => {});
+        playDarijaAudio({ phraseId: currentModalPhrase.id, arabicText: currentModalPhrase.darija_arabic, rate: 0.75, target: "modal" }).catch(() => {});
       }
     });
     $("modalPlayNormalBtn").addEventListener("click", () => {
-      if (currentModalPhrase) {
-        playDarijaAudio({ phraseId: currentModalPhrase.id, arabicText: currentModalPhrase.darija_arabic, rate: 1.0 }).catch(() => {});
+      if (!currentModalPhrase) return;
+      if (activeAudioTarget === "modal" && (!audioEl.paused || loopDelayTimer)) {
+        cancelLoopTimer();
+        audioEl.pause();
+        updateAudioButtonsUi();
+        return;
       }
+      if (activeAudioTarget === "modal" && audioEl.paused && audioEl.currentTime > 0 && !audioEl.ended) {
+        audioEl.play().catch(() => {});
+        return;
+      }
+      playDarijaAudio({ phraseId: currentModalPhrase.id, arabicText: currentModalPhrase.darija_arabic, rate: 1.0, target: "modal" }).catch(() => {});
+    });
+    $("modalLoopBtn").addEventListener("click", () => {
+      modalLoopEnabled = !modalLoopEnabled;
+      if (!modalLoopEnabled) cancelLoopTimer();
+      updateAudioButtonsUi();
     });
 
     // Tab 4: Game

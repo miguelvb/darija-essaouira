@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icon.svg">
-  <link rel="stylesheet" href="./style.css?v=4">
+  <link rel="stylesheet" href="./style.css?v=5">
 </head>
 <body>
   <main id="appMain" class="app-main">
@@ -80,9 +80,12 @@
           <div id="resFrenchEcho" class="res-french-echo"></div>
         </div>
 
-        <div class="play-bar">
+        <div class="play-bar play-bar-split">
           <button id="soloPlayBtn" class="btn btn-play" type="button">
             ▶ <span id="soloPlayText">Écouter lentement (0.75×)</span>
+          </button>
+          <button id="soloLoopBtn" class="btn btn-ghost btn-loop" type="button" title="Boucle avec pause de 3,5s pour répéter">
+            🔁
           </button>
         </div>
       </div>
@@ -266,9 +269,10 @@
       <div id="modalPhonetic" class="modal-phonetic"></div>
       <div id="modalFrench" class="modal-french"></div>
       <div id="modalNote" class="res-note"></div>
-      <div class="modal-play-row">
+      <div class="modal-play-row modal-play-3">
         <button id="modalPlaySlowBtn" class="btn btn-ghost" type="button">0.75×</button>
         <button id="modalPlayNormalBtn" class="btn btn-play" type="button">▶ Écouter (1×)</button>
+        <button id="modalLoopBtn" class="btn btn-ghost btn-loop" type="button" title="Boucle (pause 3,5s)">🔁</button>
       </div>
     </div>
   </div>
@@ -311,6 +315,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=4" defer></script>
+  <script src="./app.js?v=5" defer></script>
 </body>
 </html>
