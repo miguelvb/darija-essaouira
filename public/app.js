@@ -22,11 +22,13 @@
   let activeCat = "all";
 
   // Solo Translator state (Tab 1)
-  let soloMode = "me"; // "me" (0.75x) | "local" (1.0x)
+  let soloMode = "me"; // "me" (75%) | "local" (100%)
   let soloRate = 0.75;
   let soloResult = null;
+  let modalRate = 1.0;
 
   // Conversation state (Tab 2)
+  const SPEED_STEPS = [1.0, 0.75, 0.5, 0.33];
   let faceToFace = true;
   let scriptMode = "latin"; // "latin" (abc) | "arabic" (عربي)
   let convoRate = 1.0;
@@ -157,6 +159,21 @@
     updateAudioButtonsUi();
   }
 
+  function ratePct(rate) {
+    return `${Math.round(rate * 100)}%`;
+  }
+
+  function updateSpeedPillsUi() {
+    document.querySelectorAll("#soloSpeedPills .speed-pill").forEach((b) => {
+      b.classList.toggle("active", Math.abs(Number(b.dataset.rate) - soloRate) < 0.02);
+    });
+    document.querySelectorAll("#modalSpeedPills .speed-pill").forEach((b) => {
+      b.classList.toggle("active", Math.abs(Number(b.dataset.rate) - modalRate) < 0.02);
+    });
+    const convoBtn = $("speedToggleBtn");
+    if (convoBtn) convoBtn.textContent = ratePct(convoRate);
+  }
+
   function updateAudioButtonsUi() {
     const isPlaying = !audioEl.paused && !audioEl.ended;
     const isPausedMid = audioEl.paused && audioEl.currentTime > 0 && !audioEl.ended;
@@ -165,7 +182,7 @@
     const soloText = $("soloPlayText");
     if (soloText) {
       if (activeAudioTarget === "solo" && isPlaying) {
-        soloText.textContent = "Pause";
+        soloText.textContent = `Pause (${ratePct(soloRate)})`;
         $("soloPlayBtn").firstChild.textContent = "⏸ ";
       } else if (activeAudioTarget === "solo" && loopDelayTimer) {
         soloText.textContent = "Répète… (3,5s) · Pause";
@@ -174,7 +191,7 @@
         soloText.textContent = "Reprendre";
         $("soloPlayBtn").firstChild.textContent = "▶ ";
       } else {
-        soloText.textContent = soloMode === "me" ? "Écouter lentement (0.75×)" : "Faire écouter (1×)";
+        soloText.textContent = `Écouter (${ratePct(soloRate)})`;
         $("soloPlayBtn").firstChild.textContent = "▶ ";
       }
     }
@@ -183,18 +200,19 @@
     const modalBtn = $("modalPlayNormalBtn");
     if (modalBtn) {
       if (activeAudioTarget === "modal" && isPlaying) {
-        modalBtn.textContent = "⏸ Pause";
+        modalBtn.textContent = `⏸ Pause (${ratePct(modalRate)})`;
       } else if (activeAudioTarget === "modal" && loopDelayTimer) {
         modalBtn.textContent = "⏸ Répète… (3,5s)";
       } else if (activeAudioTarget === "modal" && isPausedMid) {
         modalBtn.textContent = "▶ Reprendre";
       } else {
-        modalBtn.textContent = "▶ Écouter (1×)";
+        modalBtn.textContent = `▶ Écouter (${ratePct(modalRate)})`;
       }
     }
 
     $("soloLoopBtn")?.classList.toggle("active", soloLoopEnabled);
     $("modalLoopBtn")?.classList.toggle("active", modalLoopEnabled);
+    updateSpeedPillsUi();
   }
 
   audioEl.addEventListener("play", updateAudioButtonsUi);
@@ -230,6 +248,8 @@
     activeAudioRate = rate;
     audioEl.pause();
     audioEl.src = activeObjectUrl;
+    audioEl.preservesPitch = true;
+    audioEl.webkitPreservesPitch = true;
     audioEl.playbackRate = rate;
     return audioEl.play();
   }
@@ -355,8 +375,11 @@
     $("modeLocalBtn").classList.toggle("active", soloMode === "local");
     $("modeLocalBtn").setAttribute("aria-selected", String(soloMode === "local"));
     $("soloResultCard").classList.toggle("local-mode", soloMode === "local");
-    $("soloSpeedBtn").textContent = `${soloRate}×`;
-    $("soloPlayText").textContent = soloMode === "me" ? "Écouter lentement (0.75×)" : "Faire écouter (1×)";
+    if (activeAudioTarget === "solo") {
+      activeAudioRate = soloRate;
+      audioEl.playbackRate = soloRate;
+    }
+    updateAudioButtonsUi();
   }
 
   function renderSoloResult(item, sourceTag) {
@@ -814,8 +837,8 @@
         <div class="phrase-ar" dir="rtl" lang="ar"></div>
         <div class="phrase-note"></div>
         <div class="phrase-btns">
-          <button type="button" class="btn btn-ghost btn-slow">0.75× Moi</button>
-          <button type="button" class="btn btn-play btn-norm">▶ 1× Eux</button>
+          <button type="button" class="btn btn-ghost btn-slow">50% Lent</button>
+          <button type="button" class="btn btn-play btn-norm">▶ 100%</button>
           <button type="button" class="btn btn-ghost btn-big" style="flex:0 0 auto;">📱</button>
         </div>
       `;
@@ -825,7 +848,7 @@
       card.querySelector(".phrase-note").textContent = p.note_fr || "";
 
       card.querySelector(".btn-slow").addEventListener("click", () =>
-        playDarijaAudio({ phraseId: p.id, arabicText: p.darija_arabic, rate: 0.75 }).catch(() => {})
+        playDarijaAudio({ phraseId: p.id, arabicText: p.darija_arabic, rate: 0.5 }).catch(() => {})
       );
       card.querySelector(".btn-norm").addEventListener("click", () =>
         playDarijaAudio({ phraseId: p.id, arabicText: p.darija_arabic, rate: 1.0 }).catch(() => {})
@@ -1107,7 +1130,7 @@
     }
     try {
       if ("caches" in window) {
-        const cache = await caches.open("darija-essaouira-v6");
+        const cache = await caches.open("darija-essaouira-v7");
         const keys = await cache.keys();
         const mp3Count = keys.filter((k) => k.url.endsWith(".mp3")).length;
         if (keys.length >= 5) {
@@ -1166,9 +1189,15 @@
       updateAudioButtonsUi();
     });
     $("soloFlipBtn").addEventListener("click", () => $("soloResultCard").classList.toggle("flipped"));
-    $("soloSpeedBtn").addEventListener("click", () => {
-      soloRate = soloRate === 0.75 ? 1.0 : 0.75;
-      $("soloSpeedBtn").textContent = `${soloRate}×`;
+    document.querySelectorAll("#soloSpeedPills .speed-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        soloRate = Number(btn.dataset.rate) || 1.0;
+        if (activeAudioTarget === "solo") {
+          activeAudioRate = soloRate;
+          audioEl.playbackRate = soloRate;
+        }
+        updateAudioButtonsUi();
+      });
     });
     $("clearHistoryBtn").addEventListener("click", () => {
       localStorage.removeItem(LS_HISTORY);
@@ -1182,11 +1211,16 @@
       $("convoShell").classList.toggle("face-to-face", faceToFace);
       $("faceToggleBtn").classList.toggle("active", faceToFace);
       convoRate = faceToFace ? 1.0 : 0.75;
-      $("speedToggleBtn").textContent = `${convoRate}×`;
+      updateSpeedPillsUi();
     });
     $("speedToggleBtn").addEventListener("click", () => {
-      convoRate = convoRate === 1.0 ? 0.75 : 1.0;
-      $("speedToggleBtn").textContent = `${convoRate}×`;
+      const idx = SPEED_STEPS.findIndex((r) => Math.abs(r - convoRate) < 0.02);
+      convoRate = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length];
+      if (activeAudioTarget === "convo") {
+        activeAudioRate = convoRate;
+        audioEl.playbackRate = convoRate;
+      }
+      updateSpeedPillsUi();
     });
     $("scriptToggleBtn").addEventListener("click", () => {
       scriptMode = scriptMode === "latin" ? "arabic" : "latin";
@@ -1228,10 +1262,15 @@
         $("showModal").classList.add("hidden");
       }
     });
-    $("modalPlaySlowBtn").addEventListener("click", () => {
-      if (currentModalPhrase) {
-        playDarijaAudio({ phraseId: currentModalPhrase.id, arabicText: currentModalPhrase.darija_arabic, rate: 0.75, target: "modal" }).catch(() => {});
-      }
+    document.querySelectorAll("#modalSpeedPills .speed-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        modalRate = Number(btn.dataset.rate) || 1.0;
+        if (activeAudioTarget === "modal") {
+          activeAudioRate = modalRate;
+          audioEl.playbackRate = modalRate;
+        }
+        updateAudioButtonsUi();
+      });
     });
     $("modalPlayNormalBtn").addEventListener("click", () => {
       if (!currentModalPhrase) return;
@@ -1242,10 +1281,11 @@
         return;
       }
       if (activeAudioTarget === "modal" && audioEl.paused && audioEl.currentTime > 0 && !audioEl.ended) {
+        audioEl.playbackRate = modalRate;
         audioEl.play().catch(() => {});
         return;
       }
-      playDarijaAudio({ phraseId: currentModalPhrase.id, arabicText: currentModalPhrase.darija_arabic, rate: 1.0, target: "modal" }).catch(() => {});
+      playDarijaAudio({ phraseId: currentModalPhrase.id, arabicText: currentModalPhrase.darija_arabic, rate: modalRate, target: "modal" }).catch(() => {});
     });
     $("modalLoopBtn").addEventListener("click", () => {
       modalLoopEnabled = !modalLoopEnabled;

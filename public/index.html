@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icon.svg">
-  <link rel="stylesheet" href="./style.css?v=6">
+  <link rel="stylesheet" href="./style.css?v=7">
 </head>
 <body>
   <main id="appMain" class="app-main">
@@ -67,7 +67,6 @@
           <span id="soloCacheTag" class="cache-tag">En ligne</span>
           <div class="result-tools">
             <button id="soloFlipBtn" class="mini-btn" type="button" title="Retourner l'écran">180°</button>
-            <button id="soloSpeedBtn" class="mini-btn" type="button" title="Vitesse audio">0.75×</button>
           </div>
         </div>
 
@@ -78,6 +77,13 @@
           <div id="resLiteral" class="res-literal"></div>
           <div id="resNote" class="res-note"></div>
           <div id="resFrenchEcho" class="res-french-echo"></div>
+        </div>
+
+        <div class="speed-pills" id="soloSpeedPills" role="group" aria-label="Vitesse audio">
+          <button type="button" class="speed-pill" data-rate="0.33">33%</button>
+          <button type="button" class="speed-pill" data-rate="0.5">50%</button>
+          <button type="button" class="speed-pill active" data-rate="0.75">75%</button>
+          <button type="button" class="speed-pill" data-rate="1">100%</button>
         </div>
 
         <div class="play-bar play-bar-split">
@@ -131,7 +137,7 @@
         <div class="convo-divider">
           <div class="div-left">
             <button id="faceToggleBtn" class="div-icon-btn active" type="button" title="Mode Face-à-face (180°) / Solo">⬓</button>
-            <button id="speedToggleBtn" class="div-text-btn" type="button" title="Vitesse audio">1×</button>
+            <button id="speedToggleBtn" class="div-text-btn" type="button" title="Vitesse audio (33% / 50% / 75% / 100%)">100%</button>
             <button id="typeToggleBtn" class="div-icon-btn" type="button" title="Écrire en français (0 Ko dictée iOS)">⌨️</button>
           </div>
           <div class="div-brand">Face-à-face</div>
@@ -269,9 +275,14 @@
       <div id="modalPhonetic" class="modal-phonetic"></div>
       <div id="modalFrench" class="modal-french"></div>
       <div id="modalNote" class="res-note"></div>
-      <div class="modal-play-row modal-play-3">
-        <button id="modalPlaySlowBtn" class="btn btn-ghost" type="button">0.75×</button>
-        <button id="modalPlayNormalBtn" class="btn btn-play" type="button">▶ Écouter (1×)</button>
+      <div class="speed-pills" id="modalSpeedPills" role="group" aria-label="Vitesse audio">
+        <button type="button" class="speed-pill" data-rate="0.33">33%</button>
+        <button type="button" class="speed-pill" data-rate="0.5">50%</button>
+        <button type="button" class="speed-pill" data-rate="0.75">75%</button>
+        <button type="button" class="speed-pill active" data-rate="1">100%</button>
+      </div>
+      <div class="modal-play-row modal-play-2">
+        <button id="modalPlayNormalBtn" class="btn btn-play" type="button">▶ Écouter (100%)</button>
         <button id="modalLoopBtn" class="btn btn-ghost btn-loop" type="button" title="Boucle (pause 3,5s)">🔁</button>
       </div>
     </div>
@@ -315,6 +326,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=6" defer></script>
+  <script src="./app.js?v=7" defer></script>
 </body>
 </html>

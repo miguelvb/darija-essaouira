@@ -551,7 +551,7 @@ html, body {
 .res-latin { font-size: 0.86rem; font-weight: 600; color: var(--muted); }
 .res-literal { font-size: 0.82rem; color: var(--muted); margin-top: 6px; font-style: italic; }
 .res-french-echo { font-size: 0.8rem; color: var(--muted); margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
-.play-bar { margin-top: 12px; }
+.play-bar { margin-top: 10px; }
 .play-bar-split { display: flex; gap: 8px; }
 .play-bar-split .btn-play { flex: 1; }
 .btn-loop { flex: 0 0 48px; padding: 0; font-size: 1.05rem; }
@@ -559,6 +559,31 @@ html, body {
   background: var(--accent-soft);
   color: var(--accent-ink);
   border-color: var(--accent);
+}
+
+.speed-pills {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.speed-pill {
+  padding: 7px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.speed-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .history-section { margin-top: 16px; }
@@ -786,8 +811,8 @@ html[data-theme="sand"] .btn-play { color: #ffffff; }
 .modal-arabic { font-size: 2.1rem; font-weight: 800; text-align: center; line-height: 1.5; margin: 10px 0; }
 .modal-phonetic { font-size: 1.1rem; font-weight: 700; text-align: center; color: var(--darija-accent); }
 .modal-french { font-size: 0.9rem; text-align: center; color: var(--muted); margin: 6px 0 10px; }
-.modal-play-row { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 14px; }
-.modal-play-3 { grid-template-columns: 64px 1fr 48px; }
+.modal-play-row { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 10px; }
+.modal-play-2 { grid-template-columns: 1fr 48px; }
 
 /* Theme Picker */
 .theme-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
