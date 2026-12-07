@@ -340,13 +340,11 @@ class DarijaHandler(BaseHTTPRequestHandler):
         if content_type.startswith("text/") or content_type == "application/javascript":
             content_type += "; charset=utf-8"
 
-        # Pre-generated MP3s can be cached aggressively; SW & HTML stay fresh
-        if target.suffix == ".mp3":
+        # Pre-generated MP3s & icons can be cached aggressively; app shell stays fresh
+        if target.suffix in (".mp3", ".svg"):
             cache_ctrl = "public, max-age=2592000, immutable"
-        elif target.name in ("sw.js", "index.html"):
-            cache_ctrl = "no-cache"
         else:
-            cache_ctrl = "public, max-age=3600"
+            cache_ctrl = "no-cache"
 
         self._send_bytes(HTTPStatus.OK, target.read_bytes(), content_type, cache_ctrl)
 

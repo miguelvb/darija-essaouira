@@ -1,4 +1,4 @@
-/* Wakha Essaouira — Split-Screen Conversation + Offline Phrasebook & Game */
+/* Essaouira Darija — 4-Tab Offline-First PWA (Traduire, Conversation, Sur place, Jeu) */
 (() => {
   "use strict";
 
@@ -8,31 +8,39 @@
   const STORE_AUDIO = "audio";
 
   const LS_PIN = "darija_pin";
+  const LS_HISTORY = "darija_history_v1";
   const LS_GAME = "darija_game_stats_v1";
   const LS_THEME = "darija_theme_v1";
 
   const THEME_META_COLORS = {
-    dark: "#071216",
     mogador: "#fafaf9",
-    sand: "#f6f1e9"
+    sand: "#f6f1e9",
+    dark: "#080b12"
   };
 
   let phrasesData = { categories: [], phrases: [] };
   let activeCat = "all";
+
+  // Solo Translator state (Tab 1)
+  let soloMode = "me"; // "me" (0.75x) | "local" (1.0x)
+  let soloRate = 0.75;
+  let soloResult = null;
+
+  // Conversation state (Tab 2)
   let faceToFace = true;
   let scriptMode = "latin"; // "latin" (abc) | "arabic" (عربي)
-  let playbackRate = 1.0;   // 1.0x in face-to-face, 0.75x for practice
-  let currentDarija = null;
-  let currentModalPhrase = null;
+  let convoRate = 1.0;
+  let convoDarija = null;
 
+  let currentModalPhrase = null;
   let audioEl = new Audio();
   let activeObjectUrl = null;
 
-  // French voice recognition
+  // French voice recognition (shared cleanly between Tab 1 and Tab 2)
   let recognition = null;
-  let isListeningFr = false;
+  let activeFrTarget = null; // "solo" | "convo" | null
 
-  // Darija MediaRecorder listener
+  // Darija MediaRecorder listener (Tab 2)
   let mediaRecorder = null;
   let recordedChunks = [];
   let isRecordingDarija = false;
@@ -40,7 +48,7 @@
   let recordSeconds = 0;
   let activeStream = null;
 
-  // Game state
+  // Game state (Tab 4)
   let gameState = {
     questions: [],
     index: 0,
@@ -106,8 +114,19 @@
     return h;
   }
 
-  function showError(msg) {
-    const el = $("translateError");
+  function showSoloError(msg) {
+    const el = $("soloError");
+    if (!msg) {
+      el.classList.add("hidden");
+      el.textContent = "";
+      return;
+    }
+    el.textContent = msg;
+    el.classList.remove("hidden");
+  }
+
+  function showConvoError(msg) {
+    const el = $("convoError");
     if (!msg) {
       el.classList.add("hidden");
       el.textContent = "";
@@ -184,9 +203,37 @@
     return "fallback";
   }
 
+  // Shared French -> Darija lookup (Phrasebook -> IndexedDB -> /api/translate)
+  async function resolveFrenchToDarija(text) {
+    const key = text.toLowerCase();
+    const builtIn = phrasesData.phrases.find((p) => p.french.toLowerCase() === key);
+    if (builtIn) return { data: builtIn, tag: "Guide hors-ligne · 0 Ko" };
+
+    const cached = await idbGet(STORE_TRANS, key);
+    if (cached) return { data: cached, tag: "Cache local · 0 Ko" };
+
+    if (!navigator.onLine) {
+      throw new Error("Hors-ligne : utilise l'onglet « Sur place » (43 phrases).");
+    }
+
+    const resp = await fetch("./api/translate", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({ text })
+    });
+    if (resp.status === 401) {
+      openSettings();
+      throw new Error("Code PIN requis ou incorrect (⚙️).");
+    }
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "Erreur de traduction.");
+    await idbPut(STORE_TRANS, key, data);
+    return { data, tag: data.cached ? "Cache serveur" : "En ligne" };
+  }
+
   // --- Theme Switcher ---
   function applyTheme(theme) {
-    const valid = THEME_META_COLORS[theme] ? theme : "dark";
+    const valid = THEME_META_COLORS[theme] ? theme : "mogador";
     document.documentElement.setAttribute("data-theme", valid);
     localStorage.setItem(LS_THEME, valid);
     const meta = document.querySelector('meta[name="theme-color"]');
@@ -207,13 +254,131 @@
     });
   }
 
-  // --- Wakha Conversation Pane Rendering ---
-  function renderDarijaPane() {
+  // =========================================================================
+  // TAB 1: SOLO TRANSLATOR (FR -> DARIJA)
+  // =========================================================================
+  function setSoloMode(nextMode) {
+    soloMode = nextMode;
+    soloRate = soloMode === "me" ? 0.75 : 1.0;
+    $("modeMeBtn").classList.toggle("active", soloMode === "me");
+    $("modeMeBtn").setAttribute("aria-selected", String(soloMode === "me"));
+    $("modeLocalBtn").classList.toggle("active", soloMode === "local");
+    $("modeLocalBtn").setAttribute("aria-selected", String(soloMode === "local"));
+    $("soloResultCard").classList.toggle("local-mode", soloMode === "local");
+    $("soloSpeedBtn").textContent = `${soloRate}×`;
+    $("soloPlayText").textContent = soloMode === "me" ? "Écouter lentement (0.75×)" : "Faire écouter (1×)";
+  }
+
+  function renderSoloResult(item, sourceTag) {
+    soloResult = item;
+    $("soloResultCard").classList.remove("hidden", "flipped");
+    $("soloCacheTag").textContent = sourceTag;
+    $("resPhonetic").textContent = item.phonetic_fr || item.darija_latin || "";
+    $("resArabic").textContent = item.darija_arabic || "";
+    $("resLatin").textContent = item.darija_latin ? `Arabizi : ${item.darija_latin}` : "";
+    $("resLiteral").textContent = item.literal_fr ? `Mot à mot : « ${item.literal_fr} »` : "";
+    $("resNote").textContent = item.note_fr || "";
+    $("resFrenchEcho").textContent = `FR : ${item.french}`;
+    setSoloMode(soloMode);
+  }
+
+  function loadHistory() {
+    try {
+      return JSON.parse(localStorage.getItem(LS_HISTORY) || "[]");
+    } catch {
+      return [];
+    }
+  }
+
+  function saveToHistory(item) {
+    const list = loadHistory().filter((x) => x.french.toLowerCase() !== item.french.toLowerCase());
+    list.unshift(item);
+    localStorage.setItem(LS_HISTORY, JSON.stringify(list.slice(0, 20)));
+    renderHistory();
+  }
+
+  function renderHistory() {
+    const list = loadHistory();
+    const sec = $("historySection");
+    const el = $("historyList");
+    if (!list.length) {
+      sec.classList.add("hidden");
+      return;
+    }
+    sec.classList.remove("hidden");
+    el.innerHTML = "";
+    list.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "history-item";
+      row.innerHTML = `
+        <div>
+          <div class="history-item-fr"></div>
+          <div class="history-item-da"></div>
+        </div>
+        <span>▶</span>
+      `;
+      row.querySelector(".history-item-fr").textContent = item.french;
+      row.querySelector(".history-item-da").textContent = item.phonetic_fr || item.darija_latin;
+      row.addEventListener("click", () => {
+        $("soloFrenchInput").value = item.french;
+        renderSoloResult(item, "Cache local · 0 Ko");
+        playSoloResult();
+      });
+      el.appendChild(row);
+    });
+  }
+
+  async function translateSolo(explicitText = null) {
+    const text = (explicitText !== null ? explicitText : $("soloFrenchInput").value).trim();
+    if (!text) return;
+    showSoloError("");
+    const btn = $("soloTranslateBtn");
+    btn.disabled = true;
+    btn.textContent = "…";
+
+    try {
+      const { data, tag } = await resolveFrenchToDarija(text);
+      renderSoloResult(data, tag);
+      saveToHistory(data);
+    } catch (err) {
+      showSoloError(err.message || "Erreur réseau.");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Traduire →";
+    }
+  }
+
+  async function playSoloResult() {
+    if (!soloResult) return;
+    const btn = $("soloPlayBtn");
+    const label = $("soloPlayText");
+    const prev = label.textContent;
+    btn.disabled = true;
+    label.textContent = "Audio…";
+    showSoloError("");
+    try {
+      await playDarijaAudio({
+        phraseId: soloResult.id || null,
+        arabicText: soloResult.darija_arabic || "",
+        rate: soloRate
+      });
+    } catch (err) {
+      showSoloError(err.message || "Audio indisponible.");
+    } finally {
+      btn.disabled = false;
+      label.textContent = prev;
+    }
+  }
+
+  // =========================================================================
+  // TAB 2: SPLIT-SCREEN CONVERSATION MODE
+  // =========================================================================
+  function renderConvoDarija() {
     const mainEl = $("darijaMainText");
     const subEl = $("darijaSubText");
     const playBtn = $("playDarijaPaneBtn");
 
-    if (!currentDarija) {
+    if (!convoDarija) {
       mainEl.textContent = "Salam ! Appuie pour parler…";
       mainEl.className = "convo-text empty";
       subEl.textContent = "";
@@ -223,96 +388,67 @@
 
     playBtn.classList.remove("hidden");
     if (scriptMode === "arabic") {
-      mainEl.textContent = currentDarija.darija_arabic || currentDarija.phonetic_fr || "";
+      mainEl.textContent = convoDarija.darija_arabic || convoDarija.phonetic_fr || "";
       mainEl.className = "convo-text arabic-mode";
-      subEl.textContent = currentDarija.phonetic_fr || currentDarija.darija_latin || "";
+      subEl.textContent = convoDarija.phonetic_fr || convoDarija.darija_latin || "";
     } else {
-      mainEl.textContent = currentDarija.phonetic_fr || currentDarija.darija_latin || "";
+      mainEl.textContent = convoDarija.phonetic_fr || convoDarija.darija_latin || "";
       mainEl.className = "convo-text";
-      subEl.textContent = currentDarija.darija_arabic || "";
+      subEl.textContent = convoDarija.darija_arabic || "";
     }
   }
 
-  function renderFrenchPane(frenchText, subText = "", statusTag = "") {
+  function renderConvoFrench(frenchText, subText = "", statusTag = "") {
     const mainEl = $("frenchMainText");
-    const subEl = $("frenchSubText");
     mainEl.textContent = frenchText;
     mainEl.className = "convo-text";
-    subEl.textContent = subText;
+    $("frenchSubText").textContent = subText;
     $("convoStatusTag").textContent = statusTag;
   }
 
-  async function translateFrench(explicitText = null) {
-    const text = (explicitText !== null ? explicitText : $("frenchInput").value).trim();
+  async function translateConvo(explicitText = null) {
+    const text = (explicitText !== null ? explicitText : $("convoFrenchInput").value).trim();
     if (!text) return;
-    showError("");
-    renderFrenchPane(text, "", "Traduction…");
+    showConvoError("");
+    renderConvoFrench(text, "", "Traduction…");
+    $("convoTranslateBtn").disabled = true;
 
-    const key = text.toLowerCase();
-
-    // 1. Offline phrasebook match (0 KB)
-    const builtIn = phrasesData.phrases.find((p) => p.french.toLowerCase() === key);
-    if (builtIn) {
-      currentDarija = builtIn;
-      renderDarijaPane();
-      renderFrenchPane(builtIn.french, builtIn.literal_fr ? `Mot à mot : ${builtIn.literal_fr}` : "", "Hors-ligne · 0 Ko");
-      playDarijaAudio({ phraseId: builtIn.id, arabicText: builtIn.darija_arabic, rate: playbackRate }).catch(() => {});
-      return;
-    }
-
-    // 2. IndexedDB cache (0 KB)
-    const cached = await idbGet(STORE_TRANS, key);
-    if (cached) {
-      currentDarija = cached;
-      renderDarijaPane();
-      renderFrenchPane(cached.french, cached.note_fr || cached.literal_fr || "", "Cache · 0 Ko");
-      playDarijaAudio({ arabicText: cached.darija_arabic, rate: playbackRate }).catch(() => {});
-      return;
-    }
-
-    if (!navigator.onLine) {
-      showError("Hors-ligne : utilise l'onglet « Sur place » (43 phrases).");
-      $("convoStatusTag").textContent = "Hors-ligne";
-      return;
-    }
-
-    $("translateBtn").disabled = true;
     try {
-      const resp = await fetch("./api/translate", {
-        method: "POST",
-        headers: apiHeaders(),
-        body: JSON.stringify({ text })
-      });
-      if (resp.status === 401) {
-        openSettings();
-        throw new Error("Code PIN requis ou incorrect (⚙️).");
-      }
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || "Erreur de traduction.");
-
-      await idbPut(STORE_TRANS, key, data);
-      currentDarija = data;
-      renderDarijaPane();
-      renderFrenchPane(data.french, data.note_fr || (data.literal_fr ? `Mot à mot : ${data.literal_fr}` : ""), data.cached ? "Cache serveur" : "En ligne");
-      playDarijaAudio({ arabicText: data.darija_arabic, rate: playbackRate }).catch(() => {});
+      const { data, tag } = await resolveFrenchToDarija(text);
+      convoDarija = data;
+      renderConvoDarija();
+      renderConvoFrench(data.french, data.note_fr || (data.literal_fr ? `Mot à mot : ${data.literal_fr}` : ""), tag);
+      saveToHistory(data);
+      playDarijaAudio({ phraseId: data.id || null, arabicText: data.darija_arabic, rate: convoRate }).catch(() => {});
     } catch (err) {
-      showError(err.message || "Erreur réseau.");
+      showConvoError(err.message || "Erreur réseau.");
       $("convoStatusTag").textContent = "";
     } finally {
-      $("translateBtn").disabled = false;
+      $("convoTranslateBtn").disabled = false;
     }
   }
 
-  // --- Bottom Mic: French -> Darija ---
-  function initFrenchMic() {
+  // Shared French Web Speech Recognition for both Solo & Conversation tabs
+  function initFrenchSpeech() {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const micBtn = $("micBtn");
+
+    function resetMicUi() {
+      activeFrTarget = null;
+      $("soloMicBtn").classList.remove("listening");
+      $("soloMicLabel").textContent = "Parler FR";
+      $("convoMicBtn").classList.remove("listening");
+      $("convoMicLabel").textContent = "Touchez pour parler";
+    }
 
     if (!SpeechRec) {
-      micBtn.addEventListener("click", () => {
+      $("soloMicBtn").addEventListener("click", () => {
+        $("soloFrenchInput").focus();
+        showSoloError("Astuce iPhone : utilise le micro du clavier iOS (0 Ko).");
+      });
+      $("convoMicBtn").addEventListener("click", () => {
         $("typeDrawer").classList.remove("hidden");
-        $("frenchInput").focus();
-        showError("Utilise le micro du clavier iPhone (0 Ko) ou écris ici.");
+        $("convoFrenchInput").focus();
+        showConvoError("Astuce iPhone : utilise le micro du clavier iOS (0 Ko).");
       });
       return;
     }
@@ -323,38 +459,59 @@
     recognition.maxAlternatives = 1;
 
     recognition.onstart = () => {
-      isListeningFr = true;
-      micBtn.classList.add("listening");
-      $("micLabel").textContent = "Écoute en français…";
+      if (activeFrTarget === "solo") {
+        $("soloMicBtn").classList.add("listening");
+        $("soloMicLabel").textContent = "Écoute…";
+      } else if (activeFrTarget === "convo") {
+        $("convoMicBtn").classList.add("listening");
+        $("convoMicLabel").textContent = "Écoute en français…";
+      }
     };
-    recognition.onend = () => {
-      isListeningFr = false;
-      micBtn.classList.remove("listening");
-      $("micLabel").textContent = "Touchez pour parler";
-    };
+    recognition.onend = resetMicUi;
     recognition.onerror = () => {
-      isListeningFr = false;
-      micBtn.classList.remove("listening");
-      $("micLabel").textContent = "Touchez pour parler";
-      $("typeDrawer").classList.remove("hidden");
-      $("frenchInput").focus();
+      const target = activeFrTarget;
+      resetMicUi();
+      if (target === "solo") $("soloFrenchInput").focus();
+      if (target === "convo") {
+        $("typeDrawer").classList.remove("hidden");
+        $("convoFrenchInput").focus();
+      }
     };
     recognition.onresult = (e) => {
       const transcript = e.results?.[0]?.[0]?.transcript || "";
-      if (transcript) {
-        $("frenchInput").value = transcript;
-        translateFrench(transcript);
+      const target = activeFrTarget;
+      if (!transcript) return;
+      if (target === "solo") {
+        $("soloFrenchInput").value = transcript;
+        translateSolo(transcript);
+      } else if (target === "convo") {
+        $("convoFrenchInput").value = transcript;
+        translateConvo(transcript);
       }
     };
 
-    micBtn.addEventListener("click", () => {
-      showError("");
-      if (isListeningFr) recognition.stop();
-      else recognition.start();
+    $("soloMicBtn").addEventListener("click", () => {
+      showSoloError("");
+      if (activeFrTarget) {
+        recognition.stop();
+      } else {
+        activeFrTarget = "solo";
+        recognition.start();
+      }
+    });
+
+    $("convoMicBtn").addEventListener("click", () => {
+      showConvoError("");
+      if (activeFrTarget) {
+        recognition.stop();
+      } else {
+        activeFrTarget = "convo";
+        recognition.start();
+      }
     });
   }
 
-  // --- Top Mic: Darija -> French (MediaRecorder -> /api/listen) ---
+  // Top Mic in Conversation tab: Darija -> French (MediaRecorder -> /api/listen)
   function blobToBase64(blob) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -419,17 +576,17 @@
   }
 
   async function toggleDarijaListener() {
-    showError("");
+    showConvoError("");
     if (isRecordingDarija) {
       stopDarijaRecording();
       return;
     }
     if (!navigator.onLine) {
-      showError("Connexion requise pour écouter un local en direct.");
+      showConvoError("Connexion requise pour écouter un local en direct.");
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
-      showError("Enregistrement audio non supporté sur ce navigateur.");
+      showConvoError("Enregistrement audio non supporté sur ce navigateur.");
       return;
     }
 
@@ -452,7 +609,7 @@
         const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || mime || "audio/mp4" });
         if (blob.size < 400) {
           setListenUi("idle");
-          showError("Audio trop court — laisse parler puis appuie sur Stop.");
+          showConvoError("Audio trop court — laisse parler puis appuie sur Stop.");
           return;
         }
         const kb = Math.max(1, Math.round(blob.size / 1024));
@@ -472,15 +629,15 @@
           const data = await resp.json();
           if (!resp.ok) throw new Error(data.error || "Erreur d'écoute Darija.");
 
-          currentDarija = {
+          convoDarija = {
             darija_latin: data.darija_latin || "",
             phonetic_fr: data.darija_latin || "",
             darija_arabic: data.darija_arabic || ""
           };
-          renderDarijaPane();
-          renderFrenchPane(data.french || "—", data.note_fr || "", `🇲🇦 → 🇫🇷 · ${kb} Ko`);
+          renderConvoDarija();
+          renderConvoFrench(data.french || "—", data.note_fr || "", `🇲🇦 → 🇫🇷 · ${kb} Ko`);
         } catch (err) {
-          showError(err.message || "Erreur réseau.");
+          showConvoError(err.message || "Erreur réseau.");
           $("convoStatusTag").textContent = "";
         } finally {
           setListenUi("idle");
@@ -498,11 +655,13 @@
       }, 1000);
     } catch {
       setListenUi("idle");
-      showError("Micro refusé. Autorise le micro dans Safari.");
+      showConvoError("Micro refusé. Autorise le micro dans Safari.");
     }
   }
 
-  // --- Phrasebook (Grouped by Context/Category) ---
+  // =========================================================================
+  // TAB 3: PHRASEBOOK (Grouped by Context/Category)
+  // =========================================================================
   function renderCategoryPills() {
     const wrap = $("catPills");
     wrap.innerHTML = "";
@@ -597,7 +756,9 @@
     $("showModal").classList.remove("hidden");
   }
 
-  // --- Duolingo-Style Game ---
+  // =========================================================================
+  // TAB 4: DUOLINGO-STYLE GAME
+  // =========================================================================
   function loadGameStats() {
     try {
       return JSON.parse(localStorage.getItem(LS_GAME) || '{"xp":0,"streak":0,"mastered":[]}');
@@ -797,7 +958,7 @@
       $("gameProgressBar").style.width = "100%";
       $("gamePlay").classList.add("hidden");
       $("gameSummary").classList.remove("hidden");
-      $("summaryTitle").textContent = gameState.correctCount >= 4 ? "🎉 Wakha ! Prêt pour Essaouira !" : "👏 Bien joué !";
+      $("summaryTitle").textContent = gameState.correctCount >= 4 ? "🎉 Prêt pour Essaouira !" : "👏 Bien joué !";
       $("summaryText").textContent = `Score : ${gameState.correctCount} / ${gameState.questions.length} (+${gameState.correctCount * 10} XP).`;
       return;
     }
@@ -835,25 +996,26 @@
   async function updateOfflineBadge() {
     const badge = $("offlineBadge");
     if (!navigator.onLine) {
-      badge.className = "offline-dot offline";
-      badge.title = "Hors-ligne";
+      badge.textContent = "Hors-ligne";
+      badge.className = "offline-pill offline";
       return;
     }
     try {
       if ("caches" in window) {
-        const cache = await caches.open("darija-essaouira-v3");
+        const cache = await caches.open("darija-essaouira-v4");
         const keys = await cache.keys();
         const mp3Count = keys.filter((k) => k.url.endsWith(".mp3")).length;
         if (keys.length >= 5) {
-          badge.className = "offline-dot ready";
-          badge.title = `Hors-ligne prêt (${mp3Count} MP3)`;
+          badge.textContent = mp3Count > 0 ? `✓ ${mp3Count} MP3` : "✓ En cache";
+          badge.className = "offline-pill ready";
           return;
         }
       }
     } catch {
       // ignore
     }
-    badge.className = "offline-dot";
+    badge.textContent = "En ligne";
+    badge.className = "offline-pill";
   }
 
   async function initServiceWorker() {
@@ -872,51 +1034,78 @@
   // --- Bootstrap ---
   async function init() {
     initTabs();
-    initFrenchMic();
-    applyTheme(localStorage.getItem(LS_THEME) || "dark");
+    initFrenchSpeech();
+    applyTheme(localStorage.getItem(LS_THEME) || "mogador");
+    renderHistory();
     renderGameStats();
 
-    // Conversation controls
+    // Tab 1: Solo Translator controls
+    $("modeMeBtn").addEventListener("click", () => setSoloMode("me"));
+    $("modeLocalBtn").addEventListener("click", () => setSoloMode("local"));
+    $("soloTranslateBtn").addEventListener("click", () => translateSolo());
+    $("soloFrenchInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        translateSolo();
+      }
+    });
+    $("soloClearBtn").addEventListener("click", () => {
+      $("soloFrenchInput").value = "";
+      $("soloFrenchInput").focus();
+      showSoloError("");
+    });
+    $("soloPlayBtn").addEventListener("click", playSoloResult);
+    $("soloFlipBtn").addEventListener("click", () => $("soloResultCard").classList.toggle("flipped"));
+    $("soloSpeedBtn").addEventListener("click", () => {
+      soloRate = soloRate === 0.75 ? 1.0 : 0.75;
+      $("soloSpeedBtn").textContent = `${soloRate}×`;
+    });
+    $("clearHistoryBtn").addEventListener("click", () => {
+      localStorage.removeItem(LS_HISTORY);
+      renderHistory();
+    });
+
+    // Tab 2: Conversation controls
     $("listenDarijaBtn").addEventListener("click", toggleDarijaListener);
     $("faceToggleBtn").addEventListener("click", () => {
       faceToFace = !faceToFace;
       $("convoShell").classList.toggle("face-to-face", faceToFace);
       $("faceToggleBtn").classList.toggle("active", faceToFace);
-      playbackRate = faceToFace ? 1.0 : 0.75;
-      $("speedToggleBtn").textContent = `${playbackRate}×`;
+      convoRate = faceToFace ? 1.0 : 0.75;
+      $("speedToggleBtn").textContent = `${convoRate}×`;
     });
     $("speedToggleBtn").addEventListener("click", () => {
-      playbackRate = playbackRate === 1.0 ? 0.75 : 1.0;
-      $("speedToggleBtn").textContent = `${playbackRate}×`;
+      convoRate = convoRate === 1.0 ? 0.75 : 1.0;
+      $("speedToggleBtn").textContent = `${convoRate}×`;
     });
     $("scriptToggleBtn").addEventListener("click", () => {
       scriptMode = scriptMode === "latin" ? "arabic" : "latin";
       $("scriptToggleBtn").textContent = scriptMode === "latin" ? "abc" : "عربي";
-      renderDarijaPane();
+      renderConvoDarija();
     });
     $("playDarijaPaneBtn").addEventListener("click", () => {
-      if (currentDarija) {
+      if (convoDarija) {
         playDarijaAudio({
-          phraseId: currentDarija.id || null,
-          arabicText: currentDarija.darija_arabic || "",
-          rate: playbackRate
-        }).catch((err) => showError(err.message));
+          phraseId: convoDarija.id || null,
+          arabicText: convoDarija.darija_arabic || "",
+          rate: convoRate
+        }).catch((err) => showConvoError(err.message));
       }
     });
     $("typeToggleBtn").addEventListener("click", () => {
       $("typeDrawer").classList.toggle("hidden");
       $("typeToggleBtn").classList.toggle("active", !$("typeDrawer").classList.contains("hidden"));
-      if (!$("typeDrawer").classList.contains("hidden")) $("frenchInput").focus();
+      if (!$("typeDrawer").classList.contains("hidden")) $("convoFrenchInput").focus();
     });
-    $("translateBtn").addEventListener("click", () => translateFrench());
-    $("frenchInput").addEventListener("keydown", (e) => {
+    $("convoTranslateBtn").addEventListener("click", () => translateConvo());
+    $("convoFrenchInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        translateFrench();
+        translateConvo();
       }
     });
 
-    // Phrasebook & modal
+    // Tab 3: Phrasebook & modal
     $("phraseSearch").addEventListener("input", renderPhrases);
     $("modalCloseBtn").addEventListener("click", () => $("showModal").classList.add("hidden"));
     $("modalFlipBtn").addEventListener("click", () => $("showModalCard").classList.toggle("flipped"));
@@ -934,7 +1123,7 @@
       }
     });
 
-    // Game
+    // Tab 4: Game
     $("startGameBtn").addEventListener("click", startGame);
     $("gameNextBtn").addEventListener("click", nextQuestion);
     $("playAgainBtn").addEventListener("click", startGame);
@@ -944,7 +1133,6 @@
     });
 
     // Settings & theme picker
-    $("settingsBtn").addEventListener("click", openSettings);
     document.querySelectorAll(".settings-trigger").forEach((b) => b.addEventListener("click", openSettings));
     $("settingsCloseBtn").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
     $("settingsModal").addEventListener("click", (e) => {
@@ -956,7 +1144,8 @@
     $("savePinBtn").addEventListener("click", () => {
       localStorage.setItem(LS_PIN, $("pinInput").value.trim());
       $("settingsModal").classList.add("hidden");
-      showError("");
+      showSoloError("");
+      showConvoError("");
     });
     $("precacheBtn").addEventListener("click", async () => {
       if ("serviceWorker" in navigator) {

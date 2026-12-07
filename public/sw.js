@@ -1,4 +1,4 @@
-const CACHE_NAME = "darija-essaouira-v3";
+const CACHE_NAME = "darija-essaouira-v4";
 const CORE_ASSETS = [
   "./",
   "./index.html",

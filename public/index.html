@@ -1,22 +1,104 @@
 <!DOCTYPE html>
-<html lang="fr" data-theme="dark">
+<html lang="fr" data-theme="mogador">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Wakha">
-  <meta name="theme-color" content="#071216">
-  <title>Wakha Essaouira — Darija</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Darija">
+  <meta name="theme-color" content="#fafaf9">
+  <title>Essaouira — Darija</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icon.svg">
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=4">
 </head>
 <body>
   <main id="appMain" class="app-main">
-    <!-- TAB 1: WAKHA SPLIT-SCREEN CONVERSATION MODE -->
-    <section id="view-translate" class="view view-convo active" aria-label="Conversation">
+
+    <!-- TAB 1: SOLO TRANSLATOR (FR -> DARIJA, 2 MODES) -->
+    <section id="view-translate" class="view view-scroll active" aria-label="Traduire">
+      <div class="subpage-header">
+        <div class="brand-wrap">
+          <span class="brand-grad">Darija</span>
+          <span class="brand-city">Essaouira</span>
+        </div>
+        <div class="header-right">
+          <span id="offlineBadge" class="offline-pill" title="Statut hors-ligne">Cache…</span>
+          <button id="settingsBtn" class="div-icon-btn settings-trigger" type="button" aria-label="Paramètres" title="Thème, PIN & Cache">⚙️</button>
+        </div>
+      </div>
+
+      <!-- Mode Switch (Pour moi vs Pour eux) -->
+      <div class="mode-switch" role="tablist" aria-label="Mode de restitution">
+        <button id="modeMeBtn" class="mode-pill active" data-mode="me" role="tab" aria-selected="true">
+          Pour moi <span class="mode-sub">0.75× · Phonétique</span>
+        </button>
+        <button id="modeLocalBtn" class="mode-pill" data-mode="local" role="tab" aria-selected="false">
+          Pour eux <span class="mode-sub">1× · Grand format</span>
+        </button>
+      </div>
+
+      <!-- Clean Solo Composer -->
+      <div class="composer-card">
+        <textarea
+          id="soloFrenchInput"
+          rows="2"
+          maxlength="400"
+          placeholder="Dis ou écris en français… (ex: Où trouver du bon poisson ?)"
+          aria-label="Phrase en français"
+        ></textarea>
+        <div class="composer-actions">
+          <button id="soloMicBtn" class="btn btn-mic" type="button" title="Parler en français">
+            🎙️ <span id="soloMicLabel">Parler FR</span>
+          </button>
+          <button id="soloClearBtn" class="btn btn-ghost btn-icon-sq" type="button" title="Effacer">✕</button>
+          <button id="soloTranslateBtn" class="btn btn-primary" type="button">
+            Traduire →
+          </button>
+        </div>
+      </div>
+
+      <div id="soloError" class="alert-error hidden" role="alert"></div>
+
+      <!-- Solo Result Card -->
+      <div id="soloResultCard" class="result-card hidden">
+        <div class="result-meta">
+          <span id="soloCacheTag" class="cache-tag">En ligne</span>
+          <div class="result-tools">
+            <button id="soloFlipBtn" class="mini-btn" type="button" title="Retourner l'écran">180°</button>
+            <button id="soloSpeedBtn" class="mini-btn" type="button" title="Vitesse audio">0.75×</button>
+          </div>
+        </div>
+
+        <div id="soloResultContent" class="result-content">
+          <div id="resPhonetic" class="res-phonetic"></div>
+          <div id="resArabic" class="res-arabic" dir="rtl" lang="ar"></div>
+          <div id="resLatin" class="res-latin"></div>
+          <div id="resLiteral" class="res-literal"></div>
+          <div id="resNote" class="res-note"></div>
+          <div id="resFrenchEcho" class="res-french-echo"></div>
+        </div>
+
+        <div class="play-bar">
+          <button id="soloPlayBtn" class="btn btn-play" type="button">
+            ▶ <span id="soloPlayText">Écouter lentement (0.75×)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Recent Local History (0 KB) -->
+      <div id="historySection" class="history-section hidden">
+        <div class="section-head">
+          <h2>Récents · 0 Ko</h2>
+          <button id="clearHistoryBtn" class="text-btn" type="button">Vider</button>
+        </div>
+        <div id="historyList" class="history-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: WAKHA SPLIT-SCREEN CONVERSATION MODE -->
+    <section id="view-conversation" class="view view-convo" aria-label="Conversation">
       <div id="convoShell" class="convo-shell face-to-face">
 
         <!-- TOP HALF: DARIJA (rotated 180° in face-to-face mode for the local!) -->
@@ -49,10 +131,9 @@
             <button id="speedToggleBtn" class="div-text-btn" type="button" title="Vitesse audio">1×</button>
             <button id="typeToggleBtn" class="div-icon-btn" type="button" title="Écrire en français (0 Ko dictée iOS)">⌨️</button>
           </div>
-          <div class="div-brand">Wakha</div>
+          <div class="div-brand">Face-à-face</div>
           <div class="div-right">
-            <span id="offlineBadge" class="offline-dot" title="Statut hors-ligne">●</span>
-            <button id="settingsBtn" class="div-icon-btn" type="button" aria-label="Paramètres" title="Thème, PIN & Cache">⚙️</button>
+            <button class="div-icon-btn settings-trigger" type="button" aria-label="Paramètres" title="Thème, PIN & Cache">⚙️</button>
           </div>
         </div>
 
@@ -66,19 +147,18 @@
           <div class="pane-body">
             <div id="frenchMainText" class="convo-text empty">Touchez ci-dessous pour parler en français</div>
             <div id="frenchSubText" class="convo-sub"></div>
-            <div id="translateError" class="convo-error hidden" role="alert"></div>
+            <div id="convoError" class="convo-error hidden" role="alert"></div>
           </div>
 
-          <!-- Optional quick text composer drawer (also supports iOS offline keyboard mic) -->
           <div id="typeDrawer" class="type-drawer hidden">
-            <input id="frenchInput" type="text" maxlength="400" placeholder="Écris ou dicte en français…" aria-label="Phrase en français">
-            <button id="translateBtn" class="btn-send" type="button">→</button>
+            <input id="convoFrenchInput" type="text" maxlength="400" placeholder="Écris ou dicte en français…" aria-label="Phrase en français">
+            <button id="convoTranslateBtn" class="btn-send" type="button">→</button>
           </div>
 
           <div class="pane-foot">
-            <button id="micBtn" class="speak-pill speak-french" type="button">
+            <button id="convoMicBtn" class="speak-pill speak-french" type="button">
               <span class="speak-ico">🎙️</span>
-              <span id="micLabel">Touchez pour parler</span>
+              <span id="convoMicLabel">Touchez pour parler</span>
             </button>
           </div>
         </div>
@@ -86,7 +166,7 @@
       </div>
     </section>
 
-    <!-- TAB 2: OFFLINE ESSAOUIRA PHRASEBOOK (Grouped by context/category) -->
+    <!-- TAB 3: OFFLINE ESSAOUIRA PHRASEBOOK (Grouped by context/category) -->
     <section id="view-phrases" class="view view-scroll" aria-label="Phrases sur place">
       <div class="subpage-header">
         <h1>Sur place · Essaouira</h1>
@@ -99,7 +179,7 @@
       <div id="phraseList" class="phrase-list"></div>
     </section>
 
-    <!-- TAB 3: OFFLINE DUOLINGO-STYLE GAME -->
+    <!-- TAB 4: OFFLINE DUOLINGO-STYLE GAME -->
     <section id="view-game" class="view view-scroll" aria-label="Jeu Darija">
       <div class="subpage-header">
         <h1>Jeu · Préparation</h1>
@@ -152,11 +232,15 @@
     </section>
   </main>
 
-  <!-- Bottom Tab Navigation -->
+  <!-- 4-Tab Bottom Navigation -->
   <nav class="tabbar" aria-label="Navigation principale">
     <button class="tab-item active" data-tab="translate" type="button">
+      <span class="tab-ico">🗣️</span>
+      <span class="tab-txt">Traduire</span>
+    </button>
+    <button class="tab-item" data-tab="conversation" type="button">
       <span class="tab-ico">💬</span>
-      <span class="tab-txt">Parler</span>
+      <span class="tab-txt">Conversation</span>
     </button>
     <button class="tab-item" data-tab="phrases" type="button">
       <span class="tab-ico">📖</span>
@@ -199,10 +283,6 @@
       <div class="settings-body">
         <label class="select-label">Thème</label>
         <div class="theme-grid" id="themePicker">
-          <button type="button" class="theme-opt" data-theme-choice="dark">
-            <span class="swatch sw-dark"></span>
-            <span>Wakha Dark</span>
-          </button>
           <button type="button" class="theme-opt" data-theme-choice="mogador">
             <span class="swatch sw-mogador"></span>
             <span>Mogador</span>
@@ -210,6 +290,10 @@
           <button type="button" class="theme-opt" data-theme-choice="sand">
             <span class="swatch sw-sand"></span>
             <span>Medina Sand</span>
+          </button>
+          <button type="button" class="theme-opt" data-theme-choice="dark">
+            <span class="swatch sw-dark"></span>
+            <span>Night Skala</span>
           </button>
         </div>
 
@@ -227,6 +311,6 @@
     </div>
   </div>
 
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=4" defer></script>
 </body>
 </html>
