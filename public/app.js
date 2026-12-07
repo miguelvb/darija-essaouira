@@ -1107,7 +1107,7 @@
     }
     try {
       if ("caches" in window) {
-        const cache = await caches.open("darija-essaouira-v5");
+        const cache = await caches.open("darija-essaouira-v6");
         const keys = await cache.keys();
         const mp3Count = keys.filter((k) => k.url.endsWith(".mp3")).length;
         if (keys.length >= 5) {

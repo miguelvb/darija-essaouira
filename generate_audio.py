@@ -77,7 +77,7 @@ def main() -> None:
         print("ERROR: Set ELEVENLABS_API_KEY in .env before running generate_audio.py")
         sys.exit(1)
 
-    voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB").strip()
+    voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "pNCAEmZFNur1TpjR9TC0").strip()
     model_id = os.environ.get("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5").strip()
 
     data = json.loads(PHRASES_PATH.read_text(encoding="utf-8"))

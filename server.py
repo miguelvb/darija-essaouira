@@ -207,7 +207,7 @@ def call_elevenlabs(darija_arabic: str) -> bytes:
     if not api_key or api_key.startswith("sk_your-"):
         raise RuntimeError("ELEVENLABS_API_KEY is not configured on the server.")
 
-    voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB").strip()
+    voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "pNCAEmZFNur1TpjR9TC0").strip()
     model_id = os.environ.get("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5").strip()
 
     # 32 kbps mono MP3: ~15-25 KB per sentence, crystal clear for speech on mobile data
@@ -440,7 +440,7 @@ class DarijaHandler(BaseHTTPRequestHandler):
                 return
 
             TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB")
+            voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "pNCAEmZFNur1TpjR9TC0")
             model_id = os.environ.get("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5")
             cache_key = sha256_hex(f"{voice_id}|{model_id}|{text}")
             cache_file = TTS_CACHE_DIR / f"{cache_key}.mp3"
