@@ -1,0 +1,19 @@
+{
+  "name": "Wakha Essaouira — Darija",
+  "short_name": "Darija",
+  "description": "Traducteur Français → Darija (2 modes), phrases sur place et jeu hors-ligne pour Essaouira.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f4ef",
+  "theme_color": "#124872",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

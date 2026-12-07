@@ -1,0 +1,16 @@
+# Secrets & local config
+.env
+.env.local
+
+# Runtime live-translation cache (per-server)
+cache/
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
