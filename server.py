@@ -93,7 +93,8 @@ def call_openrouter(french_text: str) -> dict:
     model = os.environ.get("OPENROUTER_MODEL", "google/gemini-3.8-flash").strip()
     payload = {
         "model": model,
-        "temperature": 0.2,
+        "temperature": 0.1,
+        "max_tokens": 240,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": TRANSLATE_SYSTEM_PROMPT},
@@ -155,42 +156,52 @@ def call_openrouter_listen(audio_b64: str, audio_format: str) -> dict:
     if fmt not in ("mp3", "wav", "m4a", "mp4", "webm", "ogg", "aac", "flac"):
         fmt = "mp4"
 
-    payload = {
-        "model": model,
-        "temperature": 0.1,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": LISTEN_SYSTEM_PROMPT},
-                    {
-                        "type": "input_audio",
-                        "input_audio": {"data": audio_b64, "format": fmt},
-                    },
-                ],
-            }
-        ],
-    }
-
-    req = urllib.request.Request(
-        "https://openrouter.ai/api/v1/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://arkinos.net",
-            "X-Title": "Darija Essaouira",
-        },
-        method="POST",
-    )
+    def _send_listen_request(fmt_to_try: str) -> dict:
+        payload = {
+            "model": model,
+            "temperature": 0.1,
+            "max_tokens": 240,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": LISTEN_SYSTEM_PROMPT},
+                        {
+                            "type": "input_audio",
+                            "input_audio": {"data": audio_b64, "format": fmt_to_try},
+                        },
+                    ],
+                }
+            ],
+        }
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://arkinos.net",
+                "X-Title": "Darija Essaouira",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
 
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = _send_listen_request(fmt)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"OpenRouter HTTP {exc.code}: {detail}") from exc
+        # iOS Safari records audio/mp4 (AAC); retry as m4a if provider rejects mp4
+        if fmt == "mp4" and exc.code == 400:
+            try:
+                data = _send_listen_request("m4a")
+            except urllib.error.HTTPError as exc2:
+                detail2 = exc2.read().decode("utf-8", errors="replace")[:300]
+                raise RuntimeError(f"OpenRouter HTTP {exc2.code}: {detail2}") from exc2
+        else:
+            raise RuntimeError(f"OpenRouter HTTP {exc.code}: {detail}") from exc
 
     content = data["choices"][0]["message"]["content"]
     parsed = extract_json_object(content)
@@ -210,10 +221,10 @@ def call_elevenlabs(darija_arabic: str) -> bytes:
     voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "pNCAEmZFNur1TpjR9TC0").strip()
     model_id = os.environ.get("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5").strip()
 
-    # 32 kbps mono MP3: ~15-25 KB per sentence, crystal clear for speech on mobile data
+    # 32 kbps mono MP3 + low-latency optimization: crisp & fast on mobile data
     url = (
         f"https://api.elevenlabs.io/v1/text-to-speech/{urllib.parse.quote(voice_id)}"
-        "?output_format=mp3_22050_32"
+        "?output_format=mp3_22050_32&optimize_streaming_latency=3"
     )
     payload = {
         "text": darija_arabic,
@@ -368,7 +379,7 @@ class DarijaHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            body = self._read_json_body(max_bytes=600_000 if is_listen else 32_768)
+            body = self._read_json_body(max_bytes=2_500_000 if is_listen else 32_768)
         except Exception:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
             return

@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icon.svg">
-  <link rel="stylesheet" href="./style.css?v=7">
+  <link rel="stylesheet" href="./style.css?v=8">
 </head>
 <body>
   <main id="appMain" class="app-main">
@@ -113,31 +113,45 @@
         <!-- TOP HALF: DARIJA (rotated 180° in face-to-face mode for the local!) -->
         <div class="convo-pane pane-darija">
           <div class="pane-head">
-            <span class="lang-label lang-darija">Darija</span>
+            <div class="pane-head-left">
+              <span class="lang-label lang-darija">Darija</span>
+              <span id="darijaFreshBadge" class="fresh-badge hidden">JDID · NOUVEAU</span>
+            </div>
             <div class="pane-head-actions">
               <button id="scriptToggleBtn" class="pill-chip" type="button" title="Basculer Latin / Arabe">abc</button>
-              <button id="playDarijaPaneBtn" class="pill-chip hidden" type="button" title="Écouter">▶</button>
+              <button id="playDarijaPaneBtn" class="pill-chip hidden" type="button" title="Écouter plus fort">🔊</button>
             </div>
           </div>
 
           <div class="pane-body">
-            <div id="darijaMainText" class="convo-text empty">Salam ! Appuie pour parler…</div>
+            <div id="darijaEchoFr" class="convo-echo hidden"></div>
+            <div id="darijaWaiting" class="waiting-box hidden">
+              <span class="wait-clock">⏳</span>
+              <span>Tsena shwiya… (Traduction…)</span>
+            </div>
+            <div id="darijaMainText" class="convo-text empty">Salam ! Appuie sur le micro…</div>
             <div id="darijaSubText" class="convo-sub"></div>
           </div>
 
           <div class="pane-foot">
-            <button id="listenDarijaBtn" class="speak-pill speak-darija" type="button">
-              <span class="speak-ico" id="listenIcon">🎙️</span>
-              <span id="listenLabel">Dghet bach thder</span>
-            </button>
+            <div class="mic-circle-wrap">
+              <button id="listenDarijaBtn" class="mic-circle mic-circle-darija" type="button" aria-label="Parler en Darija">
+                <svg class="mic-svg" id="listenSvgMic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a1 1 0 1 0-2 0 3 3 0 0 1-6 0 1 1 0 1 0-2 0 5 5 0 0 0 4 4.9V19H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-3.1A5 5 0 0 0 17 11z"/>
+                </svg>
+                <span class="mic-state-ico hidden" id="listenStateIco">⏹</span>
+              </button>
+              <span id="listenLabel" class="mic-circle-label">Dghet bach thder</span>
+            </div>
           </div>
         </div>
 
-        <!-- CENTER BAR (Wakha-style divider) -->
+        <!-- CENTER BAR (Conversation controls + Volume Boost) -->
         <div class="convo-divider">
           <div class="div-left">
             <button id="faceToggleBtn" class="div-icon-btn active" type="button" title="Mode Face-à-face (180°) / Solo">⬓</button>
             <button id="speedToggleBtn" class="div-text-btn" type="button" title="Vitesse audio (33% / 50% / 75% / 100%)">100%</button>
+            <button id="boostToggleBtn" class="div-text-btn active" type="button" title="Volume amplifié (220%)">🔊+</button>
             <button id="typeToggleBtn" class="div-icon-btn" type="button" title="Écrire en français (0 Ko dictée iOS)">⌨️</button>
           </div>
           <div class="div-brand">Face-à-face</div>
@@ -149,12 +163,19 @@
         <!-- BOTTOM HALF: FRANÇAIS (normal orientation for YOU!) -->
         <div class="convo-pane pane-french">
           <div class="pane-head">
-            <span class="lang-label lang-french">Français</span>
+            <div class="pane-head-left">
+              <span class="lang-label lang-french">Français</span>
+              <span id="frenchFreshBadge" class="fresh-badge hidden">NOUVEAU</span>
+            </div>
             <span id="convoStatusTag" class="pane-meta"></span>
           </div>
 
           <div class="pane-body">
-            <div id="frenchMainText" class="convo-text empty">Touchez ci-dessous pour parler en français</div>
+            <div id="frenchWaiting" class="waiting-box hidden">
+              <span class="wait-clock">⏳</span>
+              <span>Traduction du Darija en cours…</span>
+            </div>
+            <div id="frenchMainText" class="convo-text empty">Appuie sur le micro pour parler en français</div>
             <div id="frenchSubText" class="convo-sub"></div>
             <div id="convoError" class="convo-error hidden" role="alert"></div>
           </div>
@@ -165,10 +186,15 @@
           </div>
 
           <div class="pane-foot">
-            <button id="convoMicBtn" class="speak-pill speak-french" type="button">
-              <span class="speak-ico">🎙️</span>
-              <span id="convoMicLabel">Touchez pour parler</span>
-            </button>
+            <div class="mic-circle-wrap">
+              <button id="convoMicBtn" class="mic-circle mic-circle-french" type="button" aria-label="Parler en français">
+                <svg class="mic-svg" id="convoSvgMic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a1 1 0 1 0-2 0 3 3 0 0 1-6 0 1 1 0 1 0-2 0 5 5 0 0 0 4 4.9V19H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-3.1A5 5 0 0 0 17 11z"/>
+                </svg>
+                <span class="mic-state-ico hidden" id="convoStateIco">⏹</span>
+              </button>
+              <span id="convoMicLabel" class="mic-circle-label">Appuie pour parler</span>
+            </div>
           </div>
         </div>
 
@@ -326,6 +352,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=7" defer></script>
+  <script src="./app.js?v=8" defer></script>
 </body>
 </html>

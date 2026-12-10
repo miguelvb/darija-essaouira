@@ -36,6 +36,7 @@
 
   let currentModalPhrase = null;
   let audioEl = new Audio();
+  audioEl.crossOrigin = "anonymous";
   let activeObjectUrl = null;
   let activeAudioTarget = null; // "solo" | "modal" | "convo" | "other"
   let activeAudioRate = 1.0;
@@ -43,6 +44,41 @@
   let modalLoopEnabled = false;
   let loopDelayTimer = null;
   const LOOP_DELAY_MS = 3500;
+
+  // Web Audio Volume Boost (makes Moroccan Darija ~2.2x louder on iPhone SE without distortion)
+  let audioCtx = null;
+  let gainNode = null;
+  let audioBoostEnabled = true;
+
+  function ensureAudioBoost() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) {
+        audioCtx = new AC();
+        const src = audioCtx.createMediaElementSource(audioEl);
+        gainNode = audioCtx.createGain();
+        const comp = audioCtx.createDynamicsCompressor();
+        comp.threshold.value = -10;
+        comp.knee.value = 12;
+        comp.ratio.value = 8;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.15;
+        gainNode.gain.value = audioBoostEnabled ? 2.2 : 1.0;
+        src.connect(gainNode);
+        gainNode.connect(comp);
+        comp.connect(audioCtx.destination);
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      if (gainNode) {
+        gainNode.gain.value = audioBoostEnabled ? 2.2 : 1.0;
+      }
+    } catch {
+      // Fallback gracefully to native audio volume 1.0
+    }
+  }
 
   // French voice recognition (shared cleanly between Tab 1 and Tab 2)
   let recognition = null;
@@ -241,6 +277,7 @@
   });
 
   function playBlob(blob, rate = 1.0, target = "other") {
+    ensureAudioBoost();
     cancelLoopTimer();
     if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
     activeObjectUrl = URL.createObjectURL(blob);
@@ -248,6 +285,7 @@
     activeAudioRate = rate;
     audioEl.pause();
     audioEl.src = activeObjectUrl;
+    audioEl.volume = 1.0;
     audioEl.preservesPitch = true;
     audioEl.webkitPreservesPitch = true;
     audioEl.playbackRate = rate;
@@ -499,15 +537,59 @@
   }
 
   // =========================================================================
-  // TAB 2: SPLIT-SCREEN CONVERSATION MODE
+  // TAB 2: SPLIT-SCREEN CONVERSATION MODE (Walkie-Talkie Red/Green + Waiting + Fresh Fade)
   // =========================================================================
-  function renderConvoDarija() {
+  function triggerFreshEffect(textEl, badgeEl) {
+    if (textEl) {
+      textEl.classList.remove("fresh-arrival");
+      void textEl.offsetWidth; // restart CSS animation cleanly
+      textEl.classList.add("fresh-arrival");
+    }
+    if (badgeEl) {
+      badgeEl.classList.remove("hidden");
+      badgeEl.style.animation = "none";
+      void badgeEl.offsetWidth;
+      badgeEl.style.animation = "";
+    }
+  }
+
+  function setConvoFrenchMicUi(state, text = "") {
+    const btn = $("convoMicBtn");
+    const svg = $("convoSvgMic");
+    const ico = $("convoStateIco");
+    const lbl = $("convoMicLabel");
+    btn.classList.remove("recording", "sent");
+    lbl.classList.remove("recording-txt", "sent-txt");
+
+    if (state === "recording") {
+      btn.classList.add("recording");
+      svg.classList.add("hidden");
+      ico.classList.remove("hidden");
+      ico.textContent = "⏹";
+      lbl.classList.add("recording-txt");
+      lbl.textContent = text || "● ENREGISTREMENT… (Appuie pour envoyer)";
+    } else if (state === "sent") {
+      btn.classList.add("sent");
+      svg.classList.add("hidden");
+      ico.classList.remove("hidden");
+      ico.textContent = "✓";
+      lbl.classList.add("sent-txt");
+      lbl.textContent = text || "✓ Envoyé · Traduction…";
+    } else {
+      svg.classList.remove("hidden");
+      ico.classList.add("hidden");
+      lbl.textContent = text || "Appuie pour parler";
+    }
+  }
+
+  function renderConvoDarija(isFresh = false) {
     const mainEl = $("darijaMainText");
     const subEl = $("darijaSubText");
     const playBtn = $("playDarijaPaneBtn");
+    $("darijaWaiting").classList.add("hidden");
 
     if (!convoDarija) {
-      mainEl.textContent = "Salam ! Appuie pour parler…";
+      mainEl.textContent = "Salam ! Appuie sur le micro…";
       mainEl.className = "convo-text empty";
       subEl.textContent = "";
       playBtn.classList.add("hidden");
@@ -524,35 +606,50 @@
       mainEl.className = "convo-text";
       subEl.textContent = convoDarija.darija_arabic || "";
     }
+    if (isFresh) triggerFreshEffect(mainEl, $("darijaFreshBadge"));
   }
 
-  function renderConvoFrench(frenchText, subText = "", statusTag = "") {
+  function renderConvoFrench(frenchText, subText = "", statusTag = "", isFresh = false) {
     const mainEl = $("frenchMainText");
+    $("frenchWaiting").classList.add("hidden");
     mainEl.textContent = frenchText;
     mainEl.className = "convo-text";
     $("frenchSubText").textContent = subText;
     $("convoStatusTag").textContent = statusTag;
+    if (isFresh) triggerFreshEffect(mainEl, $("frenchFreshBadge"));
   }
 
   async function translateConvo(explicitText = null) {
     const text = (explicitText !== null ? explicitText : $("convoFrenchInput").value).trim();
     if (!text) return;
+    ensureAudioBoost();
     showConvoError("");
-    renderConvoFrench(text, "", "Traduction…");
+
+    // Show French immediately on BOTH sides + waiting clock on Darija side!
+    setConvoFrenchMicUi("sent", "✓ Envoyé · Traduction…");
+    renderConvoFrench(text, "", "Envoi…", false);
+    $("darijaEchoFr").textContent = `FR : ${text}`;
+    $("darijaEchoFr").classList.remove("hidden");
+    $("darijaMainText").textContent = "";
+    $("darijaSubText").textContent = "";
+    $("darijaFreshBadge").classList.add("hidden");
+    $("darijaWaiting").classList.remove("hidden");
     $("convoTranslateBtn").disabled = true;
 
     try {
       const { data, tag } = await resolveFrenchToDarija(text);
       convoDarija = data;
-      renderConvoDarija();
-      renderConvoFrench(data.french, data.note_fr || (data.literal_fr ? `Mot à mot : ${data.literal_fr}` : ""), tag);
+      renderConvoDarija(true);
+      renderConvoFrench(data.french, data.note_fr || (data.literal_fr ? `Mot à mot : ${data.literal_fr}` : ""), tag, false);
       saveToHistory(data);
-      playDarijaAudio({ phraseId: data.id || null, arabicText: data.darija_arabic, rate: convoRate }).catch(() => {});
+      playDarijaAudio({ phraseId: data.id || null, arabicText: data.darija_arabic, rate: convoRate, target: "convo" }).catch(() => {});
     } catch (err) {
+      $("darijaWaiting").classList.add("hidden");
       showConvoError(err.message || "Erreur réseau.");
       $("convoStatusTag").textContent = "";
     } finally {
       $("convoTranslateBtn").disabled = false;
+      setTimeout(() => setConvoFrenchMicUi("idle"), 900);
     }
   }
 
@@ -564,8 +661,7 @@
       activeFrTarget = null;
       $("soloMicBtn").classList.remove("listening");
       $("soloMicLabel").textContent = "Parler FR";
-      $("convoMicBtn").classList.remove("listening");
-      $("convoMicLabel").textContent = "Touchez pour parler";
+      setConvoFrenchMicUi("idle");
     }
 
     if (!SpeechRec) {
@@ -591,11 +687,18 @@
         $("soloMicBtn").classList.add("listening");
         $("soloMicLabel").textContent = "Écoute…";
       } else if (activeFrTarget === "convo") {
-        $("convoMicBtn").classList.add("listening");
-        $("convoMicLabel").textContent = "Écoute en français…";
+        setConvoFrenchMicUi("recording", "● ENREGISTREMENT FR…");
       }
     };
-    recognition.onend = resetMicUi;
+    recognition.onend = () => {
+      if (activeFrTarget === "solo") {
+        $("soloMicBtn").classList.remove("listening");
+        $("soloMicLabel").textContent = "Parler FR";
+      } else if (activeFrTarget === "convo" && $("convoMicBtn").classList.contains("recording")) {
+        setConvoFrenchMicUi("idle");
+      }
+      activeFrTarget = null;
+    };
     recognition.onerror = () => {
       const target = activeFrTarget;
       resetMicUi();
@@ -619,6 +722,7 @@
     };
 
     $("soloMicBtn").addEventListener("click", () => {
+      ensureAudioBoost();
       showSoloError("");
       if (activeFrTarget) {
         recognition.stop();
@@ -629,8 +733,10 @@
     });
 
     $("convoMicBtn").addEventListener("click", () => {
+      ensureAudioBoost();
       showConvoError("");
-      if (activeFrTarget) {
+      if (activeFrTarget === "convo") {
+        setConvoFrenchMicUi("sent", "✓ Arrêté · Envoi…");
         recognition.stop();
       } else {
         activeFrTarget = "convo";
@@ -672,22 +778,32 @@
 
   function setListenUi(state, text = "") {
     const btn = $("listenDarijaBtn");
-    const icon = $("listenIcon");
+    const svg = $("listenSvgMic");
+    const ico = $("listenStateIco");
     const label = $("listenLabel");
+    btn.classList.remove("recording", "sent");
+    label.classList.remove("recording-txt", "sent-txt");
+
     if (state === "recording") {
-      btn.classList.add("listening");
+      btn.classList.add("recording");
       btn.disabled = false;
-      icon.textContent = "⏹️";
-      label.textContent = text || "Hder… (stop)";
+      svg.classList.add("hidden");
+      ico.classList.remove("hidden");
+      ico.textContent = "⏹";
+      label.classList.add("recording-txt");
+      label.textContent = text || "● KAY-SEJJEL… (Stop)";
     } else if (state === "processing") {
-      btn.classList.remove("listening");
+      btn.classList.add("sent");
       btn.disabled = true;
-      icon.textContent = "⏳";
-      label.textContent = text || "…";
+      svg.classList.add("hidden");
+      ico.classList.remove("hidden");
+      ico.textContent = "✓";
+      label.classList.add("sent-txt");
+      label.textContent = text || "✓ Sift · Traduction…";
     } else {
-      btn.classList.remove("listening");
       btn.disabled = false;
-      icon.textContent = "🎙️";
+      svg.classList.remove("hidden");
+      ico.classList.add("hidden");
       label.textContent = "Dghet bach thder";
     }
   }
@@ -698,14 +814,21 @@
       recordTimer = null;
     }
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
+      try {
+        mediaRecorder.requestData();
+      } catch {
+        // ignore if unsupported
+      }
       mediaRecorder.stop();
     }
     isRecordingDarija = false;
   }
 
   async function toggleDarijaListener() {
+    ensureAudioBoost();
     showConvoError("");
     if (isRecordingDarija) {
+      setListenUi("processing", "✓ Sift · Envoi…");
       stopDarijaRecording();
       return;
     }
@@ -735,14 +858,25 @@
           activeStream = null;
         }
         const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || mime || "audio/mp4" });
-        if (blob.size < 400) {
+        if (blob.size < 150) {
           setListenUi("idle");
-          showConvoError("Audio trop court — laisse parler puis appuie sur Stop.");
+          showConvoError("Audio trop court — appuie, laisse parler, puis appuie encore pour envoyer.");
           return;
         }
         const kb = Math.max(1, Math.round(blob.size / 1024));
-        setListenUi("processing", `${kb} Ko…`);
+        setListenUi("processing", `✓ Sift (${kb} Ko)…`);
+
+        // Immediately clear old French text and show waiting clock on YOUR side!
+        $("frenchMainText").textContent = "";
+        $("frenchSubText").textContent = "";
+        $("frenchFreshBadge").classList.add("hidden");
+        $("frenchWaiting").classList.remove("hidden");
         $("convoStatusTag").textContent = `Traduction (${kb} Ko)…`;
+        $("darijaEchoFr").classList.add("hidden");
+        $("darijaMainText").textContent = "🎙️ Audio envoyé…";
+        $("darijaMainText").className = "convo-text empty";
+        $("darijaSubText").textContent = "";
+
         try {
           const b64 = await blobToBase64(blob);
           const resp = await fetch("./api/listen", {
@@ -762,23 +896,25 @@
             phonetic_fr: data.darija_latin || "",
             darija_arabic: data.darija_arabic || ""
           };
-          renderConvoDarija();
-          renderConvoFrench(data.french || "—", data.note_fr || "", `🇲🇦 → 🇫🇷 · ${kb} Ko`);
+          renderConvoDarija(false);
+          renderConvoFrench(data.french || "—", data.note_fr || "", `🇲🇦 → 🇫🇷 · ${kb} Ko`, true);
         } catch (err) {
+          $("frenchWaiting").classList.add("hidden");
           showConvoError(err.message || "Erreur réseau.");
           $("convoStatusTag").textContent = "";
         } finally {
-          setListenUi("idle");
+          setTimeout(() => setListenUi("idle"), 700);
         }
       };
 
-      mediaRecorder.start();
+      // Emit chunks every 250ms so iOS Safari never drops short recordings
+      mediaRecorder.start(250);
       isRecordingDarija = true;
       recordSeconds = 0;
-      setListenUi("recording", "0s / 12s · Stop");
+      setListenUi("recording", "● KAY-SEJJEL · 0s (Stop)");
       recordTimer = setInterval(() => {
         recordSeconds += 1;
-        setListenUi("recording", `${recordSeconds}s / 12s · Stop`);
+        setListenUi("recording", `● KAY-SEJJEL · ${recordSeconds}s (Stop)`);
         if (recordSeconds >= 12) stopDarijaRecording();
       }, 1000);
     } catch {
@@ -1130,7 +1266,7 @@
     }
     try {
       if ("caches" in window) {
-        const cache = await caches.open("darija-essaouira-v7");
+        const cache = await caches.open("darija-essaouira-v8");
         const keys = await cache.keys();
         const mp3Count = keys.filter((k) => k.url.endsWith(".mp3")).length;
         if (keys.length >= 5) {
@@ -1221,6 +1357,12 @@
         audioEl.playbackRate = convoRate;
       }
       updateSpeedPillsUi();
+    });
+    $("boostToggleBtn").addEventListener("click", () => {
+      audioBoostEnabled = !audioBoostEnabled;
+      $("boostToggleBtn").classList.toggle("active", audioBoostEnabled);
+      $("boostToggleBtn").textContent = audioBoostEnabled ? "🔊+" : "🔊";
+      ensureAudioBoost();
     });
     $("scriptToggleBtn").addEventListener("click", () => {
       scriptMode = scriptMode === "latin" ? "arabic" : "latin";

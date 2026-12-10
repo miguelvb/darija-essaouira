@@ -165,6 +165,177 @@ html, body {
   gap: 8px;
 }
 
+.pane-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fresh-badge {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #ffffff;
+  animation: freshBadgeFade 8s ease forwards;
+}
+
+@keyframes freshBadgeFade {
+  0%, 60% { opacity: 1; background: #16a34a; }
+  85% { opacity: 0.55; background: #166534; }
+  100% { opacity: 0; }
+}
+
+.convo-echo {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border-left: 2.5px solid var(--accent);
+  background: var(--surface-subtle);
+  border-radius: 0 6px 6px 0;
+}
+
+.waiting-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 0.92rem;
+  font-weight: 700;
+  align-self: flex-start;
+}
+
+.wait-clock {
+  display: inline-block;
+  font-size: 1.25rem;
+  animation: spinClock 1.6s linear infinite;
+}
+
+@keyframes spinClock {
+  0% { transform: rotate(0deg); }
+  50% { transform: rotate(180deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Fresh new translation: vivid green -> dark green -> normal ink color */
+.convo-text.fresh-arrival {
+  animation: freshTextFade 9s ease-out forwards;
+}
+
+@keyframes freshTextFade {
+  0% { color: #16a34a; }
+  35% { color: #15803d; }
+  70% { color: #14532d; }
+  100% { color: var(--ink); }
+}
+
+html[data-theme="dark"] .convo-text.fresh-arrival {
+  animation: freshTextFadeDark 9s ease-out forwards;
+}
+
+@keyframes freshTextFadeDark {
+  0% { color: #4ade80; }
+  35% { color: #22c55e; }
+  70% { color: #15803d; }
+  100% { color: var(--ink); }
+}
+
+/* Circular Walkie-Talkie Mic Buttons */
+.mic-circle-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.mic-circle {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 3px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  transition: transform 0.12s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+.mic-circle:active { transform: scale(0.94); }
+.mic-circle:disabled { opacity: 0.7; }
+
+.mic-circle-french {
+  background: var(--french-accent);
+  border-color: color-mix(in srgb, var(--french-accent) 45%, #ffffff);
+}
+
+.mic-circle-darija {
+  background: var(--darija-accent);
+  border-color: color-mix(in srgb, var(--darija-accent) 45%, #ffffff);
+}
+
+/* RECORDING = BRIGHT RED + PULSING HALO */
+.mic-circle.recording {
+  background: #dc2626 !important;
+  border-color: #fca5a5 !important;
+  transform: scale(1.08);
+  animation: pulseRedMic 1s ease-in-out infinite;
+}
+
+@keyframes pulseRedMic {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.65); }
+  50% { box-shadow: 0 0 0 14px rgba(220, 38, 38, 0); }
+}
+
+/* STOPPED & SENT = BRIGHT GREEN */
+.mic-circle.sent {
+  background: #16a34a !important;
+  border-color: #86efac !important;
+  box-shadow: 0 0 0 6px rgba(22, 163, 74, 0.28);
+}
+
+.mic-svg {
+  width: 28px;
+  height: 28px;
+}
+
+.mic-state-ico {
+  font-size: 1.45rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.mic-circle-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink);
+  text-align: center;
+}
+
+.mic-circle-label.recording-txt {
+  color: #dc2626;
+  font-weight: 800;
+}
+
+.mic-circle-label.sent-txt {
+  color: #16a34a;
+  font-weight: 800;
+}
+
+.div-text-btn.active {
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: var(--ok);
+}
+
 .pane-head-actions {
   display: flex;
   align-items: center;
