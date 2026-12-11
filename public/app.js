@@ -37,7 +37,6 @@
 
   let currentModalPhrase = null;
   let audioEl = new Audio();
-  audioEl.crossOrigin = "anonymous";
   let activeObjectUrl = null;
   let activeAudioTarget = null; // "solo" | "modal" | "convo" | "game" | "other"
   let activeAudioRate = 1.0;
@@ -45,48 +44,71 @@
   let modalLoopEnabled = false;
   let loopDelayTimer = null;
   const LOOP_DELAY_MS = 3500;
-  const SW_CACHE_NAME = "darija-essaouira-v10";
+  const SW_CACHE_NAME = "darija-essaouira-v11";
 
-  // Web Audio Volume Boost (makes Moroccan Darija ~2.2x louder on iPhone SE without distortion)
+  // iOS-Safe Web Audio Engine (NO createMediaElementSource — avoids iOS Safari blob silence bug!)
+  // Uses AudioBufferSourceNode + GainNode(2.2x) + Compressor for 100% speed (auto-plays reliably
+  // even after async fetch on iOS Safari!), and clean un-hijacked HTMLAudioElement for slow speeds
+  // (50%/65%/80%) so preservesPitch stays crystal clear.
   let audioCtx = null;
-  let gainNode = null;
+  let activeBufferSource = null;
   let audioBoostEnabled = true;
+  let audioPrimed = false;
+  const SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
-  function ensureAudioBoost() {
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return null;
-      if (!audioCtx) {
-        audioCtx = new AC();
-        const src = audioCtx.createMediaElementSource(audioEl);
-        gainNode = audioCtx.createGain();
-        const comp = audioCtx.createDynamicsCompressor();
-        comp.threshold.value = -10;
-        comp.knee.value = 12;
-        comp.ratio.value = 8;
-        comp.attack.value = 0.003;
-        comp.release.value = 0.15;
-        gainNode.gain.value = audioBoostEnabled ? 2.2 : 1.0;
-        src.connect(gainNode);
-        gainNode.connect(comp);
-        comp.connect(audioCtx.destination);
-      }
-      if (gainNode) {
-        gainNode.gain.value = audioBoostEnabled ? 2.2 : 1.0;
-      }
-      // Handles BOTH "suspended" AND iOS Safari's "interrupted" state after mic use!
-      if (audioCtx.state !== "running") {
-        return audioCtx.resume().catch(() => {});
-      }
-    } catch {
-      // Fallback gracefully to native audio volume 1.0
+  function ensureAudioCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state !== "running") {
+      audioCtx.resume().catch(() => {});
     }
-    return null;
+    return audioCtx;
   }
 
-  // Call synchronously inside user tap handlers so iOS Safari unlocks AudioContext
+  // Call synchronously inside user tap handlers so iOS Safari unlocks BOTH Web Audio & <audio>
   function unlockAudio() {
-    ensureAudioBoost();
+    try {
+      const ctx = ensureAudioCtx();
+      if (ctx) {
+        const buf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+      }
+    } catch {
+      // ignore
+    }
+    if (!audioPrimed) {
+      audioPrimed = true;
+      try {
+        audioEl.src = SILENT_WAV;
+        const p = audioEl.play();
+        if (p && p.then) {
+          p.then(() => {
+            audioEl.pause();
+            audioEl.currentTime = 0;
+          }).catch(() => {
+            audioPrimed = false;
+          });
+        }
+      } catch {
+        audioPrimed = false;
+      }
+    }
+  }
+
+  function stopBufferSource() {
+    if (activeBufferSource) {
+      try {
+        activeBufferSource.onended = null;
+        activeBufferSource.stop();
+      } catch {
+        // ignore
+      }
+      activeBufferSource = null;
+    }
   }
 
   // French voice recognition (shared cleanly between Tab 1 and Tab 2)
@@ -202,6 +224,7 @@
 
   function stopAllAudio() {
     cancelLoopTimer();
+    stopBufferSource();
     audioEl.pause();
     if (audioEl.readyState > 0) {
       try {
@@ -250,8 +273,8 @@
   }
 
   function updateAudioButtonsUi() {
-    const isPlaying = !audioEl.paused && !audioEl.ended;
-    const isPausedMid = audioEl.paused && audioEl.currentTime > 0 && !audioEl.ended;
+    const isPlaying = Boolean(activeBufferSource) || (!audioEl.paused && !audioEl.ended);
+    const isPausedMid = !activeBufferSource && audioEl.paused && audioEl.currentTime > 0 && !audioEl.ended;
 
     // Solo button
     const soloText = $("soloPlayText");
@@ -327,13 +350,61 @@
   });
 
   async function playBlob(blob, rate = 1.0, target = "other") {
-    const resumePromise = ensureAudioBoost();
-    if (resumePromise) await resumePromise;
     cancelLoopTimer();
-    if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
-    activeObjectUrl = URL.createObjectURL(blob);
+    stopBufferSource();
     activeAudioTarget = target;
     activeAudioRate = Math.max(0.5, rate);
+
+    // Path 1: At 100% speed with Boost ON (default in Conversation!), play via Web Audio
+    // AudioBufferSourceNode -> Gain(2.2x) -> Compressor. Works 100% on iOS Safari even
+    // after async fetch(), with zero createMediaElementSource silence bug!
+    if (audioBoostEnabled && Math.abs(activeAudioRate - 1.0) < 0.02) {
+      try {
+        const ctx = ensureAudioCtx();
+        if (ctx) {
+          if (ctx.state !== "running") await ctx.resume();
+          const arr = await blob.arrayBuffer();
+          const audioBuf = await ctx.decodeAudioData(arr.slice(0));
+          const src = ctx.createBufferSource();
+          src.buffer = audioBuf;
+          const gain = ctx.createGain();
+          gain.gain.value = 2.2;
+          const comp = ctx.createDynamicsCompressor();
+          comp.threshold.value = -10;
+          comp.knee.value = 12;
+          comp.ratio.value = 8;
+          comp.attack.value = 0.003;
+          comp.release.value = 0.15;
+          src.connect(gain);
+          gain.connect(comp);
+          comp.connect(ctx.destination);
+          activeBufferSource = src;
+          src.onended = () => {
+            if (activeBufferSource === src) activeBufferSource = null;
+            const shouldLoop =
+              (activeAudioTarget === "solo" && soloLoopEnabled) ||
+              (activeAudioTarget === "modal" && modalLoopEnabled);
+            if (shouldLoop) {
+              cancelLoopTimer();
+              loopDelayTimer = setTimeout(() => {
+                loopDelayTimer = null;
+                playBlob(blob, activeAudioRate, activeAudioTarget).catch(() => updateAudioButtonsUi());
+              }, LOOP_DELAY_MS);
+            }
+            updateAudioButtonsUi();
+          };
+          src.start(0);
+          updateAudioButtonsUi();
+          return;
+        }
+      } catch {
+        // Fall through cleanly to native HTMLAudioElement below
+      }
+    }
+
+    // Path 2: Clean, un-hijacked HTMLAudioElement (preserves pitch at 50%/65%/80%!)
+    if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
+    activeObjectUrl = URL.createObjectURL(blob);
     audioEl.pause();
     audioEl.src = activeObjectUrl;
     audioEl.volume = 1.0;
@@ -557,9 +628,10 @@
     unlockAudio();
     if (!soloResult) return;
 
-    // If currently playing or waiting in loop gap -> Pause!
-    if (activeAudioTarget === "solo" && (!audioEl.paused || loopDelayTimer)) {
+    // If currently playing (buffer or element) or waiting in loop gap -> Pause/Stop!
+    if (activeAudioTarget === "solo" && (activeBufferSource || !audioEl.paused || loopDelayTimer)) {
       cancelLoopTimer();
+      stopBufferSource();
       audioEl.pause();
       updateAudioButtonsUi();
       return;
@@ -679,7 +751,7 @@
     if (!text) return;
     // Clear input immediately so the next turn starts blank and never re-sends old text
     $("convoFrenchInput").value = "";
-    ensureAudioBoost();
+    unlockAudio();
     showConvoError("");
 
     // Show French immediately on BOTH sides + waiting clock on Darija side!
@@ -699,7 +771,9 @@
       renderConvoDarija(true);
       renderConvoFrench(data.french, data.note_fr || (data.literal_fr ? `Mot à mot : ${data.literal_fr}` : ""), tag, false);
       saveToHistory(data);
-      playDarijaAudio({ phraseId: data.id || null, arabicText: data.darija_arabic, rate: convoRate, target: "convo" }).catch(() => {});
+      playDarijaAudio({ phraseId: data.id || null, arabicText: data.darija_arabic, rate: convoRate, target: "convo" }).catch((err) => {
+        showConvoError(err && err.name === "NotAllowedError" ? "Appuie sur 🔊 en haut pour écouter." : (err && err.message) || "Appuie sur 🔊 pour écouter.");
+      });
     } catch (err) {
       $("darijaWaiting").classList.add("hidden");
       showConvoError(err.message || "Erreur réseau.");
@@ -1591,7 +1665,7 @@
       audioBoostEnabled = !audioBoostEnabled;
       $("boostToggleBtn").classList.toggle("active", audioBoostEnabled);
       $("boostToggleBtn").textContent = audioBoostEnabled ? "🔊+" : "🔊";
-      ensureAudioBoost();
+      unlockAudio();
     });
     $("scriptToggleBtn").addEventListener("click", () => {
       scriptMode = scriptMode === "latin" ? "arabic" : "latin";
@@ -1648,8 +1722,9 @@
     $("modalPlayNormalBtn").addEventListener("click", () => {
       unlockAudio();
       if (!currentModalPhrase) return;
-      if (activeAudioTarget === "modal" && (!audioEl.paused || loopDelayTimer)) {
+      if (activeAudioTarget === "modal" && (activeBufferSource || !audioEl.paused || loopDelayTimer)) {
         cancelLoopTimer();
+        stopBufferSource();
         audioEl.pause();
         updateAudioButtonsUi();
         return;
