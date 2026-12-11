@@ -45,7 +45,7 @@
   let modalLoopEnabled = false;
   let loopDelayTimer = null;
   const LOOP_DELAY_MS = 3500;
-  const SW_CACHE_NAME = "darija-essaouira-v9";
+  const SW_CACHE_NAME = "darija-essaouira-v10";
 
   // Web Audio Volume Boost (makes Moroccan Darija ~2.2x louder on iPhone SE without distortion)
   let audioCtx = null;
@@ -93,6 +93,8 @@
   let recognition = null;
   let activeFrTarget = null; // "solo" | "convo" | null
   let gotFrResult = false;
+  let latestFrTranscript = "";
+  let submittedFrSession = false;
 
   // Darija MediaRecorder listener (Tab 2)
   let mediaRecorder = null;
@@ -675,6 +677,8 @@
   async function translateConvo(explicitText = null) {
     const text = (explicitText !== null ? explicitText : $("convoFrenchInput").value).trim();
     if (!text) return;
+    // Clear input immediately so the next turn starts blank and never re-sends old text
+    $("convoFrenchInput").value = "";
     ensureAudioBoost();
     showConvoError("");
 
@@ -717,53 +721,94 @@
     function resetMicUi() {
       activeFrTarget = null;
       gotFrResult = false;
+      latestFrTranscript = "";
+      submittedFrSession = false;
       $("soloMicBtn").classList.remove("listening");
       $("soloMicLabel").textContent = "Parler FR";
       setConvoFrenchMicUi("idle");
     }
 
+    function submitPendingFr(target) {
+      if (submittedFrSession) return false;
+      const inputEl = target === "solo" ? $("soloFrenchInput") : $("convoFrenchInput");
+      const text = (latestFrTranscript || (inputEl ? inputEl.value : "")).trim();
+      if (!text) return false;
+      submittedFrSession = true;
+      gotFrResult = true;
+      latestFrTranscript = "";
+      if (target === "solo") {
+        $("soloFrenchInput").value = text;
+        translateSolo(text);
+      } else if (target === "convo") {
+        translateConvo(text);
+      }
+      return true;
+    }
+
     if (!SpeechRec) {
       $("soloMicBtn").addEventListener("click", () => {
+        $("soloFrenchInput").value = "";
         $("soloFrenchInput").focus();
         showSoloError("Astuce iPhone : utilise le micro du clavier iOS (0 Ko).");
       });
       $("convoMicBtn").addEventListener("click", () => {
+        const typed = $("convoFrenchInput").value.trim();
+        if (typed) {
+          translateConvo(typed);
+          return;
+        }
         $("typeDrawer").classList.remove("hidden");
+        $("convoFrenchInput").value = "";
         $("convoFrenchInput").focus();
-        showConvoError("Astuce iPhone : utilise le micro du clavier iOS (0 Ko).");
+        showConvoError("Astuce iPhone : utilise le micro du clavier iOS (0 Ko), puis appuie sur le bouton.");
       });
       return;
     }
 
     recognition = new SpeechRec();
     recognition.lang = "fr-FR";
-    recognition.interimResults = false;
+    recognition.interimResults = true;
+    recognition.continuous = false;
     recognition.maxAlternatives = 1;
 
     recognition.onstart = () => {
       gotFrResult = false;
+      latestFrTranscript = "";
+      submittedFrSession = false;
       if (activeFrTarget === "solo") {
+        $("soloFrenchInput").value = "";
         $("soloMicBtn").classList.add("listening");
         $("soloMicLabel").textContent = "Écoute…";
       } else if (activeFrTarget === "convo") {
+        $("convoFrenchInput").value = "";
+        $("frenchFreshBadge").classList.add("hidden");
+        $("frenchMainText").textContent = "🎙️ Parlez en français…";
+        $("frenchMainText").className = "convo-text empty";
+        $("frenchSubText").textContent = "";
         setConvoFrenchMicUi("recording", "● ENREGISTREMENT FR…");
       }
     };
     recognition.onend = () => {
       const target = activeFrTarget;
-      const hadResult = gotFrResult;
+      const didSubmit = submitPendingFr(target);
       activeFrTarget = null;
       gotFrResult = false;
+      latestFrTranscript = "";
       if (target === "solo") {
         $("soloMicBtn").classList.remove("listening");
         $("soloMicLabel").textContent = "Parler FR";
-      } else if (target === "convo" && !hadResult) {
+      } else if (target === "convo" && !didSubmit) {
         setConvoFrenchMicUi("idle");
       }
     };
     recognition.onerror = (e) => {
       const target = activeFrTarget;
       const errCode = (e && e.error) || "";
+      // If we already captured words before stop/error, submit them instead of discarding!
+      if (submitPendingFr(target)) {
+        activeFrTarget = null;
+        return;
+      }
       resetMicUi();
       const hint =
         errCode === "not-allowed" || errCode === "service-not-allowed"
@@ -781,16 +826,26 @@
       }
     };
     recognition.onresult = (e) => {
-      const transcript = e.results?.[0]?.[0]?.transcript || "";
       const target = activeFrTarget;
-      if (!transcript) return;
-      gotFrResult = true;
+      if (!target) return;
+      let full = "";
+      let hasFinal = false;
+      for (let i = 0; i < e.results.length; i++) {
+        full += e.results[i][0].transcript;
+        if (e.results[i].isFinal) hasFinal = true;
+      }
+      full = full.trim();
+      if (!full) return;
+      latestFrTranscript = full;
       if (target === "solo") {
-        $("soloFrenchInput").value = transcript;
-        translateSolo(transcript);
+        $("soloFrenchInput").value = full;
       } else if (target === "convo") {
-        $("convoFrenchInput").value = transcript;
-        translateConvo(transcript);
+        $("convoFrenchInput").value = full;
+        $("frenchMainText").textContent = full;
+        $("frenchMainText").className = "convo-text";
+      }
+      if (hasFinal) {
+        submitPendingFr(target);
       }
     };
 
@@ -803,12 +858,19 @@
         convoResetTimer = null;
       }
       if (activeFrTarget === target) {
+        // User tapped again to STOP -> immediately submit captured text if any, and stop mic!
         if (target === "convo") setConvoFrenchMicUi("sent", "✓ Arrêté · Envoi…");
+        submitPendingFr(target);
         try {
           recognition.stop();
         } catch {
-          resetMicUi();
+          if (!submittedFrSession) resetMicUi();
         }
+        return;
+      }
+      // If user typed/dictated via iOS keyboard in Conversation drawer, tapping mic sends it right away!
+      if (target === "convo" && !$("typeDrawer").classList.contains("hidden") && $("convoFrenchInput").value.trim()) {
+        translateConvo($("convoFrenchInput").value.trim());
         return;
       }
       if (activeFrTarget) {
@@ -819,8 +881,13 @@
         }
         resetMicUi();
       }
+      // Always clear input before starting a fresh voice capture
+      if (target === "solo") $("soloFrenchInput").value = "";
+      if (target === "convo") $("convoFrenchInput").value = "";
       activeFrTarget = target;
       gotFrResult = false;
+      latestFrTranscript = "";
+      submittedFrSession = false;
       try {
         recognition.start();
       } catch {
