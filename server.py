@@ -8,11 +8,13 @@ with server-side disk caching and optional PIN protection.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import mimetypes
 import os
 import re
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -70,9 +72,26 @@ def sha256_hex(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def extract_json_object(raw: str) -> dict:
     """Parse strict JSON or recover JSON block if the model wrapped it in fences."""
-    text = raw.strip()
+    text = (raw or "").strip()
+    if not text:
+        raise ValueError("Réponse vide du modèle de traduction.")
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
@@ -81,8 +100,21 @@ def extract_json_object(raw: str) -> dict:
     except json.JSONDecodeError:
         match = re.search(r"\{.*\}", text, re.DOTALL)
         if not match:
-            raise
+            raise ValueError("Format de réponse invalide du traducteur.")
         return json.loads(match.group(0))
+
+
+def extract_openrouter_content(data: dict) -> str:
+    if isinstance(data.get("error"), dict):
+        msg = data["error"].get("message") or str(data["error"])
+        raise RuntimeError(f"Erreur OpenRouter : {msg}")
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError("Aucune réponse retournée par OpenRouter.")
+    content = (choices[0].get("message") or {}).get("content")
+    if not content or not str(content).strip():
+        raise RuntimeError("Réponse vide du modèle (réessaie).")
+    return str(content)
 
 
 def call_openrouter(french_text: str) -> dict:
@@ -91,10 +123,12 @@ def call_openrouter(french_text: str) -> dict:
         raise RuntimeError("OPENROUTER_API_KEY is not configured on the server.")
 
     model = os.environ.get("OPENROUTER_MODEL", "google/gemini-3.8-flash").strip()
+    # NOTE: Do NOT set a tiny max_tokens (e.g. 240) on Gemini 3.x models because
+    # internal reasoning tokens count against max_tokens and would truncate content to "".
     payload = {
         "model": model,
         "temperature": 0.1,
-        "max_tokens": 240,
+        "max_tokens": 2048,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": TRANSLATE_SYSTEM_PROMPT},
@@ -115,13 +149,13 @@ def call_openrouter(french_text: str) -> dict:
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=25) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:300]
         raise RuntimeError(f"OpenRouter HTTP {exc.code}: {detail}") from exc
 
-    content = data["choices"][0]["message"]["content"]
+    content = extract_openrouter_content(data)
     parsed = extract_json_object(content)
     return {
         "french": french_text,
@@ -160,7 +194,7 @@ def call_openrouter_listen(audio_b64: str, audio_format: str) -> dict:
         payload = {
             "model": model,
             "temperature": 0.1,
-            "max_tokens": 240,
+            "max_tokens": 2048,
             "response_format": {"type": "json_object"},
             "messages": [
                 {
@@ -189,21 +223,23 @@ def call_openrouter_listen(audio_b64: str, audio_format: str) -> dict:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    # Normalize mp4 -> m4a first for iOS Safari AAC recordings, retry mp4 on 400/422
+    primary_fmt = "m4a" if fmt == "mp4" else fmt
+    fallback_fmt = "mp4" if primary_fmt == "m4a" else None
     try:
-        data = _send_listen_request(fmt)
+        data = _send_listen_request(primary_fmt)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:300]
-        # iOS Safari records audio/mp4 (AAC); retry as m4a if provider rejects mp4
-        if fmt == "mp4" and exc.code == 400:
+        if fallback_fmt and exc.code in (400, 422):
             try:
-                data = _send_listen_request("m4a")
+                data = _send_listen_request(fallback_fmt)
             except urllib.error.HTTPError as exc2:
                 detail2 = exc2.read().decode("utf-8", errors="replace")[:300]
                 raise RuntimeError(f"OpenRouter HTTP {exc2.code}: {detail2}") from exc2
         else:
             raise RuntimeError(f"OpenRouter HTTP {exc.code}: {detail}") from exc
 
-    content = data["choices"][0]["message"]["content"]
+    content = extract_openrouter_content(data)
     parsed = extract_json_object(content)
     return {
         "french": str(parsed.get("french", "")).strip(),
@@ -264,14 +300,18 @@ class DarijaHandler(BaseHTTPRequestHandler):
             return
         super().log_message(fmt, *args)
 
-    def _send_json(self, status: int, payload: dict) -> None:
+    def _send_json(self, status: int, payload: dict, head_only: bool = False) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if not head_only:
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _send_bytes(
         self,
@@ -279,13 +319,18 @@ class DarijaHandler(BaseHTTPRequestHandler):
         data: bytes,
         content_type: str,
         cache_control: str = "public, max-age=3600",
+        head_only: bool = False,
     ) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", cache_control)
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", cache_control)
+            self.end_headers()
+            if not head_only:
+                self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _read_json_body(self, max_bytes: int = 32_768) -> dict:
         length = int(self.headers.get("Content-Length", "0") or "0")
@@ -299,9 +344,15 @@ class DarijaHandler(BaseHTTPRequestHandler):
         if not expected:
             return True
         provided = (self.headers.get("X-App-Pin") or "").strip()
-        return provided == expected
+        return hmac.compare_digest(provided, expected)
+
+    def do_HEAD(self) -> None:
+        self._handle_get(head_only=True)
 
     def do_GET(self) -> None:
+        self._handle_get(head_only=False)
+
+    def _handle_get(self, head_only: bool = False) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -325,6 +376,7 @@ class DarijaHandler(BaseHTTPRequestHandler):
                     "pinRequired": bool(os.environ.get("APP_PIN", "").strip()),
                     "bundledAudioCount": bundled_audio,
                 },
+                head_only=head_only,
             )
             return
 
@@ -338,11 +390,11 @@ class DarijaHandler(BaseHTTPRequestHandler):
         try:
             target.relative_to(PUBLIC_DIR.resolve())
         except ValueError:
-            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"}, head_only=head_only)
             return
 
         if not target.is_file():
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"}, head_only=head_only)
             return
 
         content_type, _ = mimetypes.guess_type(str(target))
@@ -357,7 +409,9 @@ class DarijaHandler(BaseHTTPRequestHandler):
         else:
             cache_ctrl = "no-cache"
 
-        self._send_bytes(HTTPStatus.OK, target.read_bytes(), content_type, cache_ctrl)
+        self._send_bytes(
+            HTTPStatus.OK, target.read_bytes(), content_type, cache_ctrl, head_only=head_only
+        )
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -429,8 +483,9 @@ class DarijaHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
                 return
 
-            cache_file.write_text(
-                json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+            atomic_write_bytes(
+                cache_file,
+                json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8"),
             )
             result["cached"] = False
             self._send_json(HTTPStatus.OK, result)
@@ -471,7 +526,7 @@ class DarijaHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
                 return
 
-            cache_file.write_bytes(audio_bytes)
+            atomic_write_bytes(cache_file, audio_bytes)
             self._send_bytes(
                 HTTPStatus.OK,
                 audio_bytes,

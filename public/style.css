@@ -373,8 +373,16 @@ html[data-theme="dark"] .convo-text.fresh-arrival {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  padding: 8px 2px;
+  justify-content: flex-start;
+  padding: 6px 2px;
+}
+
+.pane-body > :first-child {
+  margin-top: auto;
+}
+
+.pane-body > :last-child {
+  margin-bottom: auto;
 }
 
 .convo-text {
@@ -468,13 +476,14 @@ html[data-theme="dark"] .convo-text.fresh-arrival {
 .div-left, .div-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .div-brand {
-  font-size: 1.02rem;
+  font-size: 0.88rem;
   font-weight: 800;
   letter-spacing: -0.02em;
+  white-space: nowrap;
   background: var(--brand-grad);
   -webkit-background-clip: text;
   background-clip: text;
@@ -1007,6 +1016,7 @@ html[data-theme="sand"] .btn-play { color: #ffffff; }
 .sw-mogador { background: linear-gradient(135deg, #fafaf9 50%, #1d4ed8 50%); }
 .sw-sand { background: linear-gradient(135deg, #f6f1e9 50%, #b8561b 50%); }
 
-.pin-row { display: flex; gap: 8px; margin-bottom: 12px; }
-.pin-row input { flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--ink); font-size: 1rem; }
+.pin-row { display: flex; gap: 8px; margin-bottom: 12px; width: 100%; }
+.pin-row input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--ink); font-size: 1rem; }
+.pin-row .btn { flex: 0 0 auto; white-space: nowrap; }
 .status-box { background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 0.82rem; line-height: 1.5; color: var(--ink); }

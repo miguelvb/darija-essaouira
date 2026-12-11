@@ -1,4 +1,4 @@
-const CACHE_NAME = "darija-essaouira-v8";
+const CACHE_NAME = "darija-essaouira-v9";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -53,7 +53,7 @@ self.addEventListener("fetch", (event) => {
   // Pre-generated MP3s & icons: Cache-First (0 KB roaming data!)
   if (url.pathname.endsWith(".mp3") || url.pathname.endsWith(".svg")) {
     event.respondWith(
-      caches.match(req).then((cached) => {
+      caches.match(req, { ignoreSearch: true }).then((cached) => {
         if (cached) return cached;
         return fetch(req).then((resp) => {
           if (resp && resp.ok) {
@@ -67,8 +67,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // App shell (HTML/CSS/JS/JSON): Network-First so updates appear immediately,
-  // with seamless offline fallback when in Airplane Mode!
+  // App shell (HTML/CSS/JS/JSON): Network-First with ignoreSearch offline fallback
+  // so ?v=9 query strings ALWAYS match precached ./style.css & ./app.js offline!
   event.respondWith(
     fetch(req)
       .then((resp) => {
@@ -78,6 +78,13 @@ self.addEventListener("fetch", (event) => {
         }
         return resp;
       })
-      .catch(() => caches.match(req))
+      .catch(async () => {
+        const match = await caches.match(req, { ignoreSearch: true });
+        if (match) return match;
+        if (req.mode === "navigate") {
+          return caches.match("./index.html", { ignoreSearch: true });
+        }
+        return Response.error();
+      })
   );
 });

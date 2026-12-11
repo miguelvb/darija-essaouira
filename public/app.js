@@ -22,28 +22,30 @@
   let activeCat = "all";
 
   // Solo Translator state (Tab 1)
-  let soloMode = "me"; // "me" (75%) | "local" (100%)
-  let soloRate = 0.75;
+  let soloMode = "me"; // "me" (80%) | "local" (100%)
+  let soloRate = 0.8;
   let soloResult = null;
   let modalRate = 1.0;
 
-  // Conversation state (Tab 2)
-  const SPEED_STEPS = [1.0, 0.75, 0.5, 0.33];
+  // Conversation state (Tab 2) — all speeds >= 0.5 so iOS Safari never mutes audio
+  const SPEED_STEPS = [1.0, 0.8, 0.65, 0.5];
   let faceToFace = true;
   let scriptMode = "latin"; // "latin" (abc) | "arabic" (عربي)
   let convoRate = 1.0;
   let convoDarija = null;
+  let convoResetTimer = null;
 
   let currentModalPhrase = null;
   let audioEl = new Audio();
   audioEl.crossOrigin = "anonymous";
   let activeObjectUrl = null;
-  let activeAudioTarget = null; // "solo" | "modal" | "convo" | "other"
+  let activeAudioTarget = null; // "solo" | "modal" | "convo" | "game" | "other"
   let activeAudioRate = 1.0;
   let soloLoopEnabled = false;
   let modalLoopEnabled = false;
   let loopDelayTimer = null;
   const LOOP_DELAY_MS = 3500;
+  const SW_CACHE_NAME = "darija-essaouira-v9";
 
   // Web Audio Volume Boost (makes Moroccan Darija ~2.2x louder on iPhone SE without distortion)
   let audioCtx = null;
@@ -53,7 +55,7 @@
   function ensureAudioBoost() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
+      if (!AC) return null;
       if (!audioCtx) {
         audioCtx = new AC();
         const src = audioCtx.createMediaElementSource(audioEl);
@@ -69,25 +71,34 @@
         gainNode.connect(comp);
         comp.connect(audioCtx.destination);
       }
-      if (audioCtx.state === "suspended") {
-        audioCtx.resume().catch(() => {});
-      }
       if (gainNode) {
         gainNode.gain.value = audioBoostEnabled ? 2.2 : 1.0;
+      }
+      // Handles BOTH "suspended" AND iOS Safari's "interrupted" state after mic use!
+      if (audioCtx.state !== "running") {
+        return audioCtx.resume().catch(() => {});
       }
     } catch {
       // Fallback gracefully to native audio volume 1.0
     }
+    return null;
+  }
+
+  // Call synchronously inside user tap handlers so iOS Safari unlocks AudioContext
+  function unlockAudio() {
+    ensureAudioBoost();
   }
 
   // French voice recognition (shared cleanly between Tab 1 and Tab 2)
   let recognition = null;
   let activeFrTarget = null; // "solo" | "convo" | null
+  let gotFrResult = false;
 
   // Darija MediaRecorder listener (Tab 2)
   let mediaRecorder = null;
   let recordedChunks = [];
   let isRecordingDarija = false;
+  let isStartingDarija = false;
   let recordTimer = null;
   let recordSeconds = 0;
   let activeStream = null;
@@ -190,9 +201,35 @@
   function stopAllAudio() {
     cancelLoopTimer();
     audioEl.pause();
-    audioEl.currentTime = 0;
+    if (audioEl.readyState > 0) {
+      try {
+        audioEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
     activeAudioTarget = null;
     updateAudioButtonsUi();
+  }
+
+  function stopAllMics() {
+    if (recognition && activeFrTarget) {
+      try {
+        recognition.abort ? recognition.abort() : recognition.stop();
+      } catch {
+        // ignore
+      }
+      activeFrTarget = null;
+      $("soloMicBtn")?.classList.remove("listening");
+      if ($("soloMicLabel")) $("soloMicLabel").textContent = "Parler FR";
+      setConvoFrenchMicUi("idle");
+    }
+    if (isRecordingDarija || isStartingDarija) {
+      stopDarijaRecording(true);
+    }
   }
 
   function ratePct(rate) {
@@ -216,19 +253,20 @@
 
     // Solo button
     const soloText = $("soloPlayText");
-    if (soloText) {
+    const soloIcon = $("soloPlayIcon");
+    if (soloText && soloIcon) {
       if (activeAudioTarget === "solo" && isPlaying) {
         soloText.textContent = `Pause (${ratePct(soloRate)})`;
-        $("soloPlayBtn").firstChild.textContent = "⏸ ";
+        soloIcon.textContent = "⏸";
       } else if (activeAudioTarget === "solo" && loopDelayTimer) {
         soloText.textContent = "Répète… (3,5s) · Pause";
-        $("soloPlayBtn").firstChild.textContent = "⏸ ";
+        soloIcon.textContent = "⏸";
       } else if (activeAudioTarget === "solo" && isPausedMid) {
         soloText.textContent = "Reprendre";
-        $("soloPlayBtn").firstChild.textContent = "▶ ";
+        soloIcon.textContent = "▶";
       } else {
         soloText.textContent = `Écouter (${ratePct(soloRate)})`;
-        $("soloPlayBtn").firstChild.textContent = "▶ ";
+        soloIcon.textContent = "▶";
       }
     }
 
@@ -246,11 +284,21 @@
       }
     }
 
+    // Game audio quiz button
+    const gameAudioBtn = $("gameAudioBtn");
+    if (gameAudioBtn && !gameAudioBtn.classList.contains("hidden")) {
+      gameAudioBtn.textContent =
+        activeAudioTarget === "game" && isPlaying ? "🔊 Lecture…" : "🔊 Écouter la phrase";
+    }
+
     $("soloLoopBtn")?.classList.toggle("active", soloLoopEnabled);
     $("modalLoopBtn")?.classList.toggle("active", modalLoopEnabled);
     updateSpeedPillsUi();
   }
 
+  audioEl.addEventListener("loadedmetadata", () => {
+    audioEl.playbackRate = activeAudioRate;
+  });
   audioEl.addEventListener("play", updateAudioButtonsUi);
   audioEl.addEventListener("pause", updateAudioButtonsUi);
   audioEl.addEventListener("ended", () => {
@@ -270,25 +318,27 @@
         }
         audioEl.currentTime = 0;
         audioEl.playbackRate = activeAudioRate;
-        audioEl.play().catch(() => {});
+        audioEl.play().catch(() => updateAudioButtonsUi());
       }, LOOP_DELAY_MS);
     }
     updateAudioButtonsUi();
   });
 
-  function playBlob(blob, rate = 1.0, target = "other") {
-    ensureAudioBoost();
+  async function playBlob(blob, rate = 1.0, target = "other") {
+    const resumePromise = ensureAudioBoost();
+    if (resumePromise) await resumePromise;
     cancelLoopTimer();
     if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
     activeObjectUrl = URL.createObjectURL(blob);
     activeAudioTarget = target;
-    activeAudioRate = rate;
+    activeAudioRate = Math.max(0.5, rate);
     audioEl.pause();
     audioEl.src = activeObjectUrl;
     audioEl.volume = 1.0;
     audioEl.preservesPitch = true;
     audioEl.webkitPreservesPitch = true;
-    audioEl.playbackRate = rate;
+    audioEl.defaultPlaybackRate = activeAudioRate;
+    audioEl.playbackRate = activeAudioRate;
     return audioEl.play();
   }
 
@@ -360,7 +410,7 @@
     if (cached) return { data: cached, tag: "Cache local · 0 Ko" };
 
     if (!navigator.onLine) {
-      throw new Error("Hors-ligne : utilise l'onglet « Sur place » (43 phrases).");
+      throw new Error(`Hors-ligne : utilise l'onglet « Sur place » (${phrasesData.phrases.length} phrases).`);
     }
 
     const resp = await fetch("./api/translate", {
@@ -395,6 +445,7 @@
     document.querySelectorAll(".tab-item").forEach((btn) => {
       btn.addEventListener("click", () => {
         stopAllAudio();
+        stopAllMics();
         const tab = btn.dataset.tab;
         document.querySelectorAll(".tab-item").forEach((b) => b.classList.toggle("active", b === btn));
         document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
@@ -407,7 +458,7 @@
   // =========================================================================
   function setSoloMode(nextMode) {
     soloMode = nextMode;
-    soloRate = soloMode === "me" ? 0.75 : 1.0;
+    soloRate = soloMode === "me" ? 0.8 : 1.0;
     $("modeMeBtn").classList.toggle("active", soloMode === "me");
     $("modeMeBtn").setAttribute("aria-selected", String(soloMode === "me"));
     $("modeLocalBtn").classList.toggle("active", soloMode === "local");
@@ -421,6 +472,7 @@
   }
 
   function renderSoloResult(item, sourceTag) {
+    stopAllAudio();
     soloResult = item;
     $("soloResultCard").classList.remove("hidden", "flipped");
     $("soloCacheTag").textContent = sourceTag;
@@ -500,6 +552,7 @@
   }
 
   async function playSoloResult() {
+    unlockAudio();
     if (!soloResult) return;
 
     // If currently playing or waiting in loop gap -> Pause!
@@ -588,7 +641,7 @@
     const playBtn = $("playDarijaPaneBtn");
     $("darijaWaiting").classList.add("hidden");
 
-    if (!convoDarija) {
+    if (!convoDarija || (!convoDarija.darija_arabic && !convoDarija.phonetic_fr && !convoDarija.darija_latin)) {
       mainEl.textContent = "Salam ! Appuie sur le micro…";
       mainEl.className = "convo-text empty";
       subEl.textContent = "";
@@ -596,7 +649,7 @@
       return;
     }
 
-    playBtn.classList.remove("hidden");
+    playBtn.classList.toggle("hidden", !convoDarija.darija_arabic);
     if (scriptMode === "arabic") {
       mainEl.textContent = convoDarija.darija_arabic || convoDarija.phonetic_fr || "";
       mainEl.className = "convo-text arabic-mode";
@@ -649,7 +702,11 @@
       $("convoStatusTag").textContent = "";
     } finally {
       $("convoTranslateBtn").disabled = false;
-      setTimeout(() => setConvoFrenchMicUi("idle"), 900);
+      if (convoResetTimer) clearTimeout(convoResetTimer);
+      convoResetTimer = setTimeout(() => {
+        convoResetTimer = null;
+        if (activeFrTarget !== "convo") setConvoFrenchMicUi("idle");
+      }, 900);
     }
   }
 
@@ -659,6 +716,7 @@
 
     function resetMicUi() {
       activeFrTarget = null;
+      gotFrResult = false;
       $("soloMicBtn").classList.remove("listening");
       $("soloMicLabel").textContent = "Parler FR";
       setConvoFrenchMicUi("idle");
@@ -683,6 +741,7 @@
     recognition.maxAlternatives = 1;
 
     recognition.onstart = () => {
+      gotFrResult = false;
       if (activeFrTarget === "solo") {
         $("soloMicBtn").classList.add("listening");
         $("soloMicLabel").textContent = "Écoute…";
@@ -691,19 +750,32 @@
       }
     };
     recognition.onend = () => {
-      if (activeFrTarget === "solo") {
+      const target = activeFrTarget;
+      const hadResult = gotFrResult;
+      activeFrTarget = null;
+      gotFrResult = false;
+      if (target === "solo") {
         $("soloMicBtn").classList.remove("listening");
         $("soloMicLabel").textContent = "Parler FR";
-      } else if (activeFrTarget === "convo" && $("convoMicBtn").classList.contains("recording")) {
+      } else if (target === "convo" && !hadResult) {
         setConvoFrenchMicUi("idle");
       }
-      activeFrTarget = null;
     };
-    recognition.onerror = () => {
+    recognition.onerror = (e) => {
       const target = activeFrTarget;
+      const errCode = (e && e.error) || "";
       resetMicUi();
-      if (target === "solo") $("soloFrenchInput").focus();
-      if (target === "convo") {
+      const hint =
+        errCode === "not-allowed" || errCode === "service-not-allowed"
+          ? "Micro bloqué ou dictée Safari indisponible — utilise ⌨️ + le micro du clavier iOS (0 Ko)."
+          : errCode === "no-speech"
+          ? "Aucune voix détectée — réessaie ou utilise ⌨️."
+          : "Micro indisponible — utilise le micro du clavier iOS (0 Ko).";
+      if (target === "solo") {
+        showSoloError(hint);
+        $("soloFrenchInput").focus();
+      } else if (target === "convo") {
+        showConvoError(hint);
         $("typeDrawer").classList.remove("hidden");
         $("convoFrenchInput").focus();
       }
@@ -712,6 +784,7 @@
       const transcript = e.results?.[0]?.[0]?.transcript || "";
       const target = activeFrTarget;
       if (!transcript) return;
+      gotFrResult = true;
       if (target === "solo") {
         $("soloFrenchInput").value = transcript;
         translateSolo(transcript);
@@ -721,27 +794,51 @@
       }
     };
 
-    $("soloMicBtn").addEventListener("click", () => {
-      ensureAudioBoost();
-      showSoloError("");
-      if (activeFrTarget) {
-        recognition.stop();
-      } else {
-        activeFrTarget = "solo";
-        recognition.start();
+    function startFrMic(target) {
+      unlockAudio();
+      stopAllAudio();
+      if (isRecordingDarija) stopDarijaRecording(true);
+      if (convoResetTimer) {
+        clearTimeout(convoResetTimer);
+        convoResetTimer = null;
       }
+      if (activeFrTarget === target) {
+        if (target === "convo") setConvoFrenchMicUi("sent", "✓ Arrêté · Envoi…");
+        try {
+          recognition.stop();
+        } catch {
+          resetMicUi();
+        }
+        return;
+      }
+      if (activeFrTarget) {
+        try {
+          recognition.abort ? recognition.abort() : recognition.stop();
+        } catch {
+          // ignore
+        }
+        resetMicUi();
+      }
+      activeFrTarget = target;
+      gotFrResult = false;
+      try {
+        recognition.start();
+      } catch {
+        resetMicUi();
+        const msg = "Micro occupé ou indisponible — réessaie ou utilise ⌨️.";
+        if (target === "solo") showSoloError(msg);
+        else showConvoError(msg);
+      }
+    }
+
+    $("soloMicBtn").addEventListener("click", () => {
+      showSoloError("");
+      startFrMic("solo");
     });
 
     $("convoMicBtn").addEventListener("click", () => {
-      ensureAudioBoost();
       showConvoError("");
-      if (activeFrTarget === "convo") {
-        setConvoFrenchMicUi("sent", "✓ Arrêté · Envoi…");
-        recognition.stop();
-      } else {
-        activeFrTarget = "convo";
-        recognition.start();
-      }
+      startFrMic("convo");
     });
   }
 
@@ -808,29 +905,53 @@
     }
   }
 
-  function stopDarijaRecording() {
+  function releaseActiveStream() {
+    if (activeStream) {
+      activeStream.getTracks().forEach((t) => t.stop());
+      activeStream = null;
+    }
+  }
+
+  function stopDarijaRecording(discard = false) {
     if (recordTimer) {
       clearInterval(recordTimer);
       recordTimer = null;
     }
+    if (discard && mediaRecorder) {
+      mediaRecorder.onstop = null;
+      mediaRecorder.ondataavailable = null;
+    }
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
       try {
-        mediaRecorder.requestData();
+        mediaRecorder.stop();
       } catch {
-        // ignore if unsupported
+        // ignore
       }
-      mediaRecorder.stop();
+    }
+    if (discard) {
+      releaseActiveStream();
+      setListenUi("idle");
     }
     isRecordingDarija = false;
+    isStartingDarija = false;
   }
 
   async function toggleDarijaListener() {
-    ensureAudioBoost();
+    unlockAudio();
     showConvoError("");
+    if (isStartingDarija) return;
     if (isRecordingDarija) {
       setListenUi("processing", "✓ Sift · Envoi…");
-      stopDarijaRecording();
+      stopDarijaRecording(false);
       return;
+    }
+    stopAllAudio();
+    if (activeFrTarget && recognition) {
+      try {
+        recognition.abort ? recognition.abort() : recognition.stop();
+      } catch {
+        // ignore
+      }
     }
     if (!navigator.onLine) {
       showConvoError("Connexion requise pour écouter un local en direct.");
@@ -841,23 +962,31 @@
       return;
     }
 
+    isStartingDarija = true;
     try {
       activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mime = pickRecorderMime();
-      const opts = { audioBitsPerSecond: 24000 };
-      if (mime) opts.mimeType = mime;
-
       recordedChunks = [];
-      mediaRecorder = new MediaRecorder(activeStream, opts);
+
+      // Try low bitrate first; fall back cleanly if iOS Safari rejects audioBitsPerSecond
+      try {
+        const opts = { audioBitsPerSecond: 24000 };
+        if (mime) opts.mimeType = mime;
+        mediaRecorder = new MediaRecorder(activeStream, opts);
+      } catch {
+        mediaRecorder = mime ? new MediaRecorder(activeStream, { mimeType: mime }) : new MediaRecorder(activeStream);
+      }
+
       mediaRecorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) recordedChunks.push(e.data);
       };
+      mediaRecorder.onerror = () => {
+        stopDarijaRecording(true);
+        showConvoError("Enregistrement interrompu. Réessaie.");
+      };
       mediaRecorder.onstop = async () => {
-        if (activeStream) {
-          activeStream.getTracks().forEach((t) => t.stop());
-          activeStream = null;
-        }
-        const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || mime || "audio/mp4" });
+        releaseActiveStream();
+        const blob = new Blob(recordedChunks, { type: (mediaRecorder && mediaRecorder.mimeType) || mime || "audio/mp4" });
         if (blob.size < 150) {
           setListenUi("idle");
           showConvoError("Audio trop court — appuie, laisse parler, puis appuie encore pour envoyer.");
@@ -903,23 +1032,29 @@
           showConvoError(err.message || "Erreur réseau.");
           $("convoStatusTag").textContent = "";
         } finally {
-          setTimeout(() => setListenUi("idle"), 700);
+          setTimeout(() => {
+            if (!isRecordingDarija) setListenUi("idle");
+          }, 700);
         }
       };
 
       // Emit chunks every 250ms so iOS Safari never drops short recordings
       mediaRecorder.start(250);
+      isStartingDarija = false;
       isRecordingDarija = true;
       recordSeconds = 0;
-      setListenUi("recording", "● KAY-SEJJEL · 0s (Stop)");
+      setListenUi("recording", "● KAY-SEJJEL · 0s");
       recordTimer = setInterval(() => {
         recordSeconds += 1;
-        setListenUi("recording", `● KAY-SEJJEL · ${recordSeconds}s (Stop)`);
-        if (recordSeconds >= 12) stopDarijaRecording();
+        setListenUi("recording", `● KAY-SEJJEL · ${recordSeconds}s`);
+        if (recordSeconds >= 12) stopDarijaRecording(false);
       }, 1000);
     } catch {
+      isStartingDarija = false;
+      isRecordingDarija = false;
+      releaseActiveStream();
       setListenUi("idle");
-      showConvoError("Micro refusé. Autorise le micro dans Safari.");
+      showConvoError("Micro refusé ou indisponible. Autorise le micro dans Safari.");
     }
   }
 
@@ -983,12 +1118,14 @@
       card.querySelector(".phrase-ar").textContent = p.darija_arabic;
       card.querySelector(".phrase-note").textContent = p.note_fr || "";
 
-      card.querySelector(".btn-slow").addEventListener("click", () =>
-        playDarijaAudio({ phraseId: p.id, arabicText: p.darija_arabic, rate: 0.5 }).catch(() => {})
-      );
-      card.querySelector(".btn-norm").addEventListener("click", () =>
-        playDarijaAudio({ phraseId: p.id, arabicText: p.darija_arabic, rate: 1.0 }).catch(() => {})
-      );
+      card.querySelector(".btn-slow").addEventListener("click", () => {
+        unlockAudio();
+        playDarijaAudio({ phraseId: p.id, arabicText: p.darija_arabic, rate: 0.5 }).catch(() => {});
+      });
+      card.querySelector(".btn-norm").addEventListener("click", () => {
+        unlockAudio();
+        playDarijaAudio({ phraseId: p.id, arabicText: p.darija_arabic, rate: 1.0 }).catch(() => {});
+      });
       card.querySelector(".btn-big").addEventListener("click", () => openShowModal(p));
       return card;
     }
@@ -1009,6 +1146,7 @@
   }
 
   function openShowModal(p) {
+    stopAllAudio();
     currentModalPhrase = p;
     const cat = phrasesData.categories.find((c) => c.id === p.cat);
     $("modalCat").textContent = cat ? `${cat.emoji} ${cat.label}` : "Essaouira";
@@ -1018,6 +1156,7 @@
     $("modalNote").textContent = p.note_fr || "";
     $("showModalCard").classList.remove("flipped");
     $("showModal").classList.remove("hidden");
+    updateAudioButtonsUi();
   }
 
   // =========================================================================
@@ -1067,9 +1206,9 @@
   function startGame() {
     const cat = $("gameCatSelect").value;
     let pool = cat === "all" ? phrasesData.phrases : phrasesData.phrases.filter((p) => p.cat === cat);
-    if (pool.length < 4) pool = phrasesData.phrases;
+    if (!pool.length) pool = phrasesData.phrases;
 
-    const chosen = shuffle(pool).slice(0, 5);
+    const chosen = shuffle(pool).slice(0, Math.min(5, pool.length));
     const types = ["fr_to_da", "audio_to_fr", "builder", "fr_to_da", "audio_to_fr"];
     gameState = {
       questions: chosen.map((phrase, idx) => ({
@@ -1107,10 +1246,14 @@
 
     if (q.type === "audio_to_fr") {
       $("gameTypeBadge").textContent = "🎧 Écoute & Comprends";
-      $("gamePrompt").textContent = `Que signifie « ${q.phrase.phonetic_fr} » ?`;
+      const cleanPhon = (q.phrase.phonetic_fr || "").replace(/[?!\s]+$/, "");
+      $("gamePrompt").textContent = `Que signifie « ${cleanPhon} » ?`;
       $("gameAudioBtn").classList.remove("hidden");
-      $("gameAudioBtn").onclick = () =>
-        playDarijaAudio({ phraseId: q.phrase.id, arabicText: q.phrase.darija_arabic, rate: 0.9 }).catch(() => {});
+      $("gameAudioBtn").textContent = "🔊 Écouter la phrase";
+      $("gameAudioBtn").onclick = () => {
+        unlockAudio();
+        playDarijaAudio({ phraseId: q.phrase.id, arabicText: q.phrase.darija_arabic, rate: 0.9, target: "game" }).catch(() => {});
+      };
       choices.forEach((c) => {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -1131,7 +1274,12 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "opt-btn";
-        btn.textContent = `${c.phonetic_fr}  (${c.darija_arabic})`;
+        const spanLat = document.createElement("span");
+        spanLat.textContent = c.phonetic_fr;
+        const bdiAr = document.createElement("bdi");
+        bdiAr.textContent = c.darija_arabic;
+        bdiAr.style.opacity = "0.75";
+        btn.append(spanLat, " · ", bdiAr);
         btn.addEventListener("click", () => handleMcqAnswer(btn, c.id === q.phrase.id, q.phrase));
         $("gameOptions").appendChild(btn);
       });
@@ -1194,6 +1342,7 @@
     fb.classList.remove("hidden", "ok", "ko");
 
     const stats = loadGameStats();
+    if (!Array.isArray(stats.mastered)) stats.mastered = [];
     if (isCorrect) {
       gameState.correctCount += 1;
       stats.xp = (stats.xp || 0) + 10;
@@ -1210,20 +1359,32 @@
     $("gameHearts").textContent = "❤️".repeat(Math.max(0, gameState.hearts)) + "🤍".repeat(Math.max(0, 3 - gameState.hearts));
     $("gameNextBtn").classList.remove("hidden");
     $("gameNextBtn").scrollIntoView({ behavior: "smooth", block: "nearest" });
-    playDarijaAudio({ phraseId: phrase.id, arabicText: phrase.darija_arabic, rate: 0.9 }).catch(() => {});
+    unlockAudio();
+    playDarijaAudio({ phraseId: phrase.id, arabicText: phrase.darija_arabic, rate: 0.9, target: "game" }).catch(() => {});
   }
 
   function nextQuestion() {
     if (gameState.hearts <= 0 || gameState.index + 1 >= gameState.questions.length) {
       const stats = loadGameStats();
-      if (gameState.correctCount >= 3) stats.streak = (stats.streak || 0) + 1;
+      const total = gameState.questions.length;
+      if (gameState.hearts > 0 && gameState.correctCount >= Math.ceil(total * 0.6)) {
+        stats.streak = (stats.streak || 0) + 1;
+      }
       saveGameStats(stats);
 
       $("gameProgressBar").style.width = "100%";
       $("gamePlay").classList.add("hidden");
       $("gameSummary").classList.remove("hidden");
-      $("summaryTitle").textContent = gameState.correctCount >= 4 ? "🎉 Prêt pour Essaouira !" : "👏 Bien joué !";
-      $("summaryText").textContent = `Score : ${gameState.correctCount} / ${gameState.questions.length} (+${gameState.correctCount * 10} XP).`;
+      if (gameState.hearts <= 0) {
+        $("summaryTitle").textContent = "💔 Plus de cœurs !";
+      } else if (gameState.correctCount >= Math.ceil(total * 0.8)) {
+        $("summaryTitle").textContent = "🎉 Prêt pour Essaouira !";
+      } else if (gameState.correctCount >= Math.ceil(total * 0.5)) {
+        $("summaryTitle").textContent = "👏 Bien joué !";
+      } else {
+        $("summaryTitle").textContent = "💪 Continue de t'entraîner !";
+      }
+      $("summaryText").textContent = `Score : ${gameState.correctCount} / ${total} (+${gameState.correctCount * 10} XP).`;
       return;
     }
     gameState.index += 1;
@@ -1266,7 +1427,7 @@
     }
     try {
       if ("caches" in window) {
-        const cache = await caches.open("darija-essaouira-v8");
+        const cache = await caches.open(SW_CACHE_NAME);
         const keys = await cache.keys();
         const mp3Count = keys.filter((k) => k.url.endsWith(".mp3")).length;
         if (keys.length >= 5) {
@@ -1346,7 +1507,8 @@
       faceToFace = !faceToFace;
       $("convoShell").classList.toggle("face-to-face", faceToFace);
       $("faceToggleBtn").classList.toggle("active", faceToFace);
-      convoRate = faceToFace ? 1.0 : 0.75;
+      if ($("convoModeTitle")) $("convoModeTitle").textContent = faceToFace ? "Face-à-face" : "Solo";
+      convoRate = faceToFace ? 1.0 : 0.8;
       updateSpeedPillsUi();
     });
     $("speedToggleBtn").addEventListener("click", () => {
@@ -1370,11 +1532,13 @@
       renderConvoDarija();
     });
     $("playDarijaPaneBtn").addEventListener("click", () => {
+      unlockAudio();
       if (convoDarija) {
         playDarijaAudio({
           phraseId: convoDarija.id || null,
           arabicText: convoDarija.darija_arabic || "",
-          rate: convoRate
+          rate: convoRate,
+          target: "convo"
         }).catch((err) => showConvoError(err.message));
       }
     });
@@ -1415,6 +1579,7 @@
       });
     });
     $("modalPlayNormalBtn").addEventListener("click", () => {
+      unlockAudio();
       if (!currentModalPhrase) return;
       if (activeAudioTarget === "modal" && (!audioEl.paused || loopDelayTimer)) {
         cancelLoopTimer();
@@ -1460,12 +1625,46 @@
       showConvoError("");
     });
     $("precacheBtn").addEventListener("click", async () => {
-      if ("serviceWorker" in navigator) {
-        const reg = await navigator.serviceWorker.getRegistration();
-        if (reg) await reg.update();
+      const btn = $("precacheBtn");
+      btn.disabled = true;
+      btn.textContent = "Mise en cache…";
+      try {
+        if ("serviceWorker" in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg) await reg.update();
+        }
+        if ("caches" in window && phrasesData.phrases.length) {
+          const cache = await caches.open(SW_CACHE_NAME);
+          let ok = 0;
+          await Promise.allSettled(
+            phrasesData.phrases.map(async (p) => {
+              const url = `./audio/${p.id}.mp3`;
+              const existing = await cache.match(url);
+              if (existing) {
+                ok += 1;
+                return;
+              }
+              const r = await fetch(url);
+              if (r.ok) {
+                await cache.put(url, r);
+                ok += 1;
+              }
+            })
+          );
+          btn.textContent = `✓ ${ok}/${phrasesData.phrases.length} MP3 à jour`;
+        } else {
+          btn.textContent = "✓ Cache vérifié";
+        }
+      } catch {
+        btn.textContent = "⚠️ Hors-ligne";
+      } finally {
+        await updateOfflineBadge();
+        await refreshServerStatus();
+        setTimeout(() => {
+          btn.disabled = false;
+          btn.textContent = "Recharger le cache hors-ligne";
+        }, 2500);
       }
-      await updateOfflineBadge();
-      await refreshServerStatus();
     });
 
     // Load phrases
